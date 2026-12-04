@@ -20,6 +20,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = ["macos-private-api", "tray-icon", "image-png"] }
 tauri-plugin-opener = "2"
+tauri-plugin-clipboard-manager = "~2.3.2"
 tauri-plugin-deep-link = "2"
 tauri-plugin-log = "2"
 tauri-plugin-updater = "~2.10.1"
@@ -31,3 +32,9 @@ base64 = "0.22"
 url = "2"
 log = "0.4"
 
+
+[target.'cfg(windows)'.dependencies]
+tauri-plugin-single-instance = "~2.3"
+windows-registry = "0.5"
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+png = "0.17"
