@@ -5,6 +5,30 @@ All notable changes to LinkLane are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Windows support.** The installer registers LinkLane as a browser, so you
+  can pick it in Settings › Apps › Default apps (Preferences › General opens
+  that page). The picker lists every browser registered with Windows, with
+  its icon, and opens links in it, private windows included. Press Ctrl+C to
+  copy the link. Opening a link in the background is macOS only.
+- **Linked devices.** Open a link on another computer on your network that
+  runs LinkLane, Mac or Windows. Link two computers once in Preferences ›
+  Devices: turn on Allow linking on one, click Link on the other and type
+  the 6-digit code. Linked computers that are online then show up in the
+  picker under your browsers. Links go over TLS between the two computers
+  only, are taken from private networks only (not over VPN tunnels), and
+  LinkLane only uses the network for this while a computer is
+  linked (or an unlink still has to reach one that was offline) or the
+  Devices tab is open.
+
+### Fixed
+
+- **Factory reset works on the Mac.** Its confirmation never showed in the
+  Mac's web view, so Reset did nothing; it now asks in the tab.
+
 ## [0.3.1] - 2026-12-04
 
 ### Fixed
