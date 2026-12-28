@@ -35,7 +35,7 @@ pub fn run() {
         AllowSetForegroundWindow(ASFW_ANY).ok();
     }
 
-    let settings = settings::load_settings();
+    let (settings, settings_problem) = settings::load_settings();
     let app_state = AppState::new(settings);
 
     let builder = tauri::Builder::default();
@@ -105,7 +105,11 @@ pub fn run() {
             devices::commands::send_to_device,
             devices::commands::stop_forward,
         ])
-        .setup(|app| {
+        .setup(move |app| {
+            if let Some(problem) = &settings_problem {
+                log::warn!("settings: {problem}");
+            }
+
             // Hide from dock (agent app)
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);

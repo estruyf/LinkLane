@@ -211,7 +211,12 @@ pub fn remove_link_prefix(app: tauri::AppHandle, state: State<'_, AppState>, sch
 pub fn give_back(prefix: &LinkPrefix) -> bool {
     let (scheme, app) = (&prefix.scheme, prefix.app.as_deref());
     platform::give_back_scheme(scheme, app);
-    !platform::scheme_is_ours(scheme) || platform::scheme_app(scheme, app).is_none()
+    let gone = !platform::scheme_is_ours(scheme) || platform::scheme_app(scheme, app).is_none();
+    if !gone {
+        // Registered again: on Windows giving back took that away.
+        platform::take_scheme(scheme).ok();
+    }
+    gone
 }
 
 /// Takes the listed links that don't come here any more, at startup: some apps

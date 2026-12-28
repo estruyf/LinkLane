@@ -16,11 +16,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **macOS sign-in windows.** When an app signs in through macOS (“App” Wants
   to Use “website” to Sign In), the picker opens, and you can sign in with any
   browser or on a linked computer. Before, these always opened in Safari.
+- **Copy the link code.** When another computer asks to link, a Copy button
+  next to the code in Preferences › Devices, for pasting it on the other
+  computer through a shared clipboard or a remote session.
 
 ### Fixed
 
 - LinkLane could freeze when the device list was shown just as a device with
   a forwarded port was unlinked.
+- **Settings no longer get lost when the file can't be read.** The defaults
+  were saved over it, losing the order, hotkeys and hidden browsers. LinkLane
+  now writes the file in one step (a temporary file renamed over it) and keeps
+  a damaged file as `settings.json.bad`. A file it can't read, after a few
+  tries, stays as it is.
 
 ## [0.4.0] - 2026-12-07
 

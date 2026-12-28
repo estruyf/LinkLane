@@ -437,13 +437,14 @@ pub fn scheme_app_icon(class: &str) -> Option<Vec<u8>> {
 /// Opens `url` in the app `class`, whatever Windows has for its links now.
 pub fn open_with(class: &str, url: &str) -> Result<(), String> {
     use windows::core::{HSTRING, PCWSTR};
-    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_CLASSNAME, SEE_MASK_FLAG_NO_UI, SHELLEXECUTEINFOW};
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_CLASSNAME, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
     let (url, class) = (HSTRING::from(url), HSTRING::from(class));
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_CLASSNAME | SEE_MASK_FLAG_NO_UI,
+        // NOASYNC: this can run on a thread that ends right after.
+        fMask: SEE_MASK_CLASSNAME | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
         lpFile: PCWSTR(url.as_ptr()),
         lpClass: PCWSTR(class.as_ptr()),
         nShow: SW_SHOWNORMAL.0,

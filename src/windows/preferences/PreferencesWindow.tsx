@@ -71,6 +71,17 @@ export default function PreferencesWindow() {
       unlisten?.();
     };
   }, []);
+  // LinkLane couldn't read its settings, and then doesn't save over them.
+  const [notSaved, setNotSaved] = useState(false);
+  const checkSaved = useCallback(() => {
+    invoke<{ keep_file?: boolean }>("load_settings")
+      .then((settings) => setNotSaved(!!settings.keep_file))
+      .catch(() => { });
+  }, []);
+  useEffect(checkSaved, [checkSaved]);
+  // A factory reset does save.
+  useTauriEvent<null>("apps-updated", checkSaved);
+
   const devicesTabOpen = activeTab === "devices" && shown;
   useEffect(() => {
     invoke("set_devices_tab_open", { open: devicesTabOpen }).catch(() => { });
@@ -135,6 +146,12 @@ export default function PreferencesWindow() {
           </button>
         ))}
       </div>
+
+      {notSaved && (
+        <p role="alert" className="shrink-0 px-6 pt-4 text-xs text-amber-700 dark:text-amber-400">
+          LinkLane couldn't read its settings file, so changes aren't saved now. Quit LinkLane and start it again.
+        </p>
+      )}
 
       <div className="flex-1 overflow-auto p-6">
         <div className={activeTab === "general" ? "block" : "hidden"}>
