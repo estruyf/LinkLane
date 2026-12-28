@@ -12,6 +12,7 @@ mod wire;
 pub mod commands;
 
 pub use identity::default_dir;
+pub(crate) use identity::{read_if_there, write_atomic};
 
 use std::collections::HashMap;
 use std::io;

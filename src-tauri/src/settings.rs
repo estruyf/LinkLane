@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::devices::{read_if_there, write_atomic};
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppEntry {
     pub name: String,
@@ -31,6 +33,10 @@ pub struct Settings {
     pub apps: Vec<AppEntry>,
     pub picker_height: u32,
     pub is_setup: bool,
+    /// The file couldn't be read, so these are the defaults: saving them would
+    /// lose the user's own.
+    #[serde(skip)]
+    pub keep_file: bool,
 }
 
 impl Default for Settings {
@@ -39,6 +45,7 @@ impl Default for Settings {
             apps: Vec::new(),
             picker_height: 300,
             is_setup: false,
+            keep_file: false,
         }
     }
 }
@@ -50,7 +57,9 @@ fn settings_path() -> PathBuf {
     app_dir.join("settings.json")
 }
 
-pub fn load_settings() -> Settings {
+/// The saved settings, or the defaults, and what went wrong, for the log: this
+/// runs before there is one.
+pub fn load_settings() -> (Settings, Option<String>) {
     load_from(&settings_path())
 }
 
@@ -58,47 +67,43 @@ pub fn save_settings(settings: &Settings) {
     save_to(&settings_path(), settings);
 }
 
-/// The settings in `path`, or the defaults. A file that can't be parsed is
-/// kept as `settings.json.bad` instead of being overwritten by the next save,
-/// and a read that fails for a moment (Windows: another program has the file
-/// open) is tried again.
-fn load_from(path: &Path) -> Settings {
-    let mut tries = 0;
-    let content = loop {
-        match fs::read_to_string(path) {
-            Ok(content) => break content,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Settings::default(),
-            Err(e) if tries >= 3 => {
-                log::warn!("settings: can't read {}: {e}", path.display());
-                return Settings::default();
-            }
-            Err(_) => {
-                tries += 1;
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-        }
+/// A damaged file is kept as `settings.json.bad`. One that can't be read, or
+/// kept that way, stays as it is (`keep_file`): it may well be fine.
+fn load_from(path: &Path) -> (Settings, Option<String>) {
+    let keep = |why: String| {
+        let settings = Settings { keep_file: true, ..Settings::default() };
+        (settings, Some(format!("{why}. Changes aren't saved until LinkLane starts again and can read it.")))
     };
-    match serde_json::from_str(&content) {
-        Ok(settings) => settings,
+    let data = match read_if_there(path) {
+        Ok(Some(data)) => data,
+        Ok(None) => return (Settings::default(), None),
+        Err(e) => return keep(e.to_string()),
+    };
+    match serde_json::from_slice(&data) {
+        Ok(settings) => (settings, None),
         Err(e) => {
+            let damaged = format!("{} is damaged ({e})", path.display());
             let aside = path.with_extension("json.bad");
-            log::warn!("settings: {} is damaged ({e}), keeping it as {}", path.display(), aside.display());
-            fs::rename(path, &aside).ok();
-            Settings::default()
+            match fs::rename(path, &aside) {
+                Ok(()) => (Settings::default(), Some(format!("{damaged}, kept as {}", aside.display()))),
+                Err(e) => keep(format!("{damaged} and can't be moved aside ({e})")),
+            }
         }
     }
 }
 
-/// Writes a temporary file next to `path` and renames it over `path`, so a
-/// reader (another LinkLane starting, say) never sees a half-written file.
 fn save_to(path: &Path, settings: &Settings) {
+    if settings.keep_file {
+        log::warn!("settings: not saved, {} couldn't be read at the start", path.display());
+        return;
+    }
     let Ok(json) = serde_json::to_string_pretty(settings) else {
         return;
     };
-    let tmp = path.with_extension("json.tmp");
-    if let Err(e) = fs::write(&tmp, json).and_then(|()| fs::rename(&tmp, path)) {
+    // Through a link: it would be replaced by a file.
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    if let Err(e) = write_atomic(&path, json.as_bytes()) {
         log::warn!("settings: can't save {}: {e}", path.display());
-        fs::remove_file(&tmp).ok();
     }
 }
 
@@ -112,12 +117,16 @@ mod tests {
         dir
     }
 
+    fn with_safari() -> Settings {
+        Settings { apps: vec![AppEntry::new("Safari".into(), None)], ..Settings::default() }
+    }
+
     #[test]
-    fn a_missing_file_gives_the_defaults_and_writes_nothing() {
+    fn a_missing_file_gives_the_defaults() {
         let dir = temp_dir("missing");
         let path = dir.join("settings.json");
-        assert!(load_from(&path).apps.is_empty());
-        assert!(!path.exists());
+        let (settings, problem) = load_from(&path);
+        assert!(settings.apps.is_empty() && !settings.keep_file && problem.is_none());
         fs::remove_dir_all(&dir).ok();
     }
 
@@ -125,24 +134,61 @@ mod tests {
     fn a_damaged_file_is_kept_aside_not_overwritten() {
         let dir = temp_dir("damaged");
         let path = dir.join("settings.json");
-        fs::write(&path, r#"{"apps":[{"name":"Saf"#).unwrap();
-        assert!(load_from(&path).apps.is_empty());
-        // The next save doesn't lose what was there.
-        save_to(&path, &Settings::default());
-        assert_eq!(fs::read_to_string(dir.join("settings.json.bad")).unwrap(), r#"{"apps":[{"name":"Saf"#);
+        // Cut off, and not UTF-8.
+        for damaged in [&b"{\"apps\":[{\"name\":\"Saf"[..], &b"{\"apps\":[],\"x\":\"\xff\"}"[..]] {
+            fs::write(&path, damaged).unwrap();
+            let (settings, problem) = load_from(&path);
+            assert!(settings.apps.is_empty() && problem.is_some());
+            // The next save works, and doesn't lose what was there.
+            save_to(&path, &with_safari());
+            assert_eq!(fs::read(dir.join("settings.json.bad")).unwrap(), damaged);
+            assert!(load_from(&path).0.apps[0].is("Safari", None));
+        }
         fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
-    fn saves_and_loads_without_leaving_a_temporary_file() {
+    fn a_file_that_cant_be_read_or_moved_aside_is_never_overwritten() {
+        let dir = temp_dir("unreadable");
+        // Reading a folder fails, on every system and as any user.
+        let path = dir.join("settings.json");
+        fs::create_dir(&path).unwrap();
+        let (settings, problem) = load_from(&path);
+        assert!(settings.keep_file && problem.is_some());
+
+        // Damaged, and its place aside is taken.
+        fs::remove_dir(&path).unwrap();
+        fs::write(&path, "damaged").unwrap();
+        fs::create_dir_all(dir.join("settings.json.bad/x")).unwrap();
+        let (settings, problem) = load_from(&path);
+        assert!(settings.keep_file && problem.is_some());
+        save_to(&path, &settings);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "damaged");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_failed_save_leaves_the_file_as_it_was() {
         let dir = temp_dir("save");
         let path = dir.join("settings.json");
-        let mut settings = Settings::default();
-        settings.apps.push(AppEntry::new("Safari".into(), None));
-        save_to(&path, &settings);
-        save_to(&path, &settings);
-        assert!(load_from(&path).apps[0].is("Safari", None));
-        assert!(!dir.join("settings.json.tmp").exists());
+        save_to(&path, &with_safari());
+        // The temporary file can't be made: nothing else may be touched.
+        fs::create_dir(dir.join("settings.json.tmp")).unwrap();
+        save_to(&path, &Settings::default());
+        assert!(load_from(&path).0.apps[0].is("Safari", None));
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saves_through_a_link() {
+        let dir = temp_dir("link");
+        let (path, real) = (dir.join("settings.json"), dir.join("real.json"));
+        fs::write(&real, "{}").unwrap();
+        std::os::unix::fs::symlink(&real, &path).unwrap();
+        save_to(&path, &with_safari());
+        assert!(path.is_symlink());
+        assert!(load_from(&real).0.apps[0].is("Safari", None));
         fs::remove_dir_all(&dir).ok();
     }
 

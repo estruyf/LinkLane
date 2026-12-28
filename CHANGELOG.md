@@ -9,11 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Settings can't get lost.** A `settings.json` that couldn't be read was
-  replaced by the defaults at the next save, losing the order, hotkeys and
-  hidden browsers. LinkLane now writes the file in one step (a temporary file
-  renamed over it), keeps a damaged file as `settings.json.bad`, and tries a
-  read again when another program has the file open for a moment.
+- **Settings no longer get lost when the file can't be read.** The defaults
+  were saved over it, losing the order, hotkeys and hidden browsers. LinkLane
+  now writes the file in one step (a temporary file renamed over it) and keeps
+  a damaged file as `settings.json.bad`. A file it can't read, after a few
+  tries, stays as it is.
 
 ## [0.4.0] - 2026-12-07
 
