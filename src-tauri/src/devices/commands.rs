@@ -37,6 +37,32 @@ impl Hooks for AppHooks {
     fn changed(&self) {
         self.0.emit("devices-changed", ()).ok();
     }
+
+    fn opens_scheme(&self, scheme: &str) -> bool {
+        crate::platform::opens_scheme(scheme)
+    }
+
+    fn open_app_link(&self, url: &str) -> Result<(), String> {
+        crate::platform::open_app_link(url)
+    }
+
+    fn capture_scheme(&self, scheme: &str) -> Result<(), String> {
+        crate::platform::capture_scheme(scheme)
+    }
+
+    fn release_scheme(&self, scheme: &str) {
+        crate::platform::release_scheme(scheme);
+    }
+
+    fn app_link_failed(&self, message: &str) {
+        self.0.emit("app-link-failed", message).ok();
+        crate::show_picker(&self.0);
+    }
+}
+
+/// Sends `url` to the device waiting for that app's links, if any.
+pub fn take_app_link(app: &AppHandle, url: &str) -> bool {
+    app.try_state::<Arc<Service>>().is_some_and(|service| service.take_app_link(url))
 }
 
 #[tauri::command]
@@ -101,20 +127,28 @@ pub async fn unlink_device(service: State<'_, Arc<Service>>, id: String) -> Resu
     service.unlink(&id).await
 }
 
-/// Sends `url` to a linked device. `ports`: extra ports to forward, for a
-/// login whose callback isn't in the link.
+/// The app a login on `url`'s site probably opens afterwards (`slack`).
+#[tauri::command]
+pub fn suggest_callback_app(service: State<'_, Arc<Service>>, url: String) -> Option<String> {
+    service.suggest_app(&url)
+}
+
+/// Sends `url` to a linked device. `ports` and `apps`: extra ports to forward
+/// and apps to send links back for, for a login whose callback isn't in the
+/// link.
 #[tauri::command]
 pub async fn send_to_device(
     service: State<'_, Arc<Service>>,
     id: String,
     url: String,
     ports: Option<Vec<u16>>,
+    apps: Option<Vec<String>>,
 ) -> Result<(), String> {
     let service = service.inner().clone();
-    service.send_link_with_ports(&id, &url, &ports.unwrap_or_default()).await
+    service.send_link_with(&id, &url, &ports.unwrap_or_default(), &apps.unwrap_or_default()).await
 }
 
-/// Stops a forwarded port (Devices tab).
+/// Stops a forwarded port, or an app's links (Devices tab).
 #[tauri::command]
 pub fn stop_forward(service: State<'_, Arc<Service>>, key: String) {
     service.stop_forward(&key);

@@ -46,7 +46,7 @@ A link to `localhost` sent to a linked computer works there too: that computer f
 
 - **Dev servers:** a link like `http://localhost:5173` opens the dev server running on this computer.
 - **Sign-ins from the command line:** tools like `az login` or `gcloud auth login` open a sign-in page that sends you back to `http://localhost:PORT` at the end. Send that page to another computer, sign in there, and the tool here gets the callback.
-- If the callback isn't in the link (some apps register it in advance), click **:port** next to the computer in the picker and type the port.
+- If the callback isn't in the link (some apps register it in advance), click **callback** next to the computer in the picker and type the port.
 
 How it works:
 
@@ -54,6 +54,21 @@ How it works:
 - Only the computer you sent the link to can use the port, and only for a while: a sign-in's port closes 30 seconds after it was used, or after 10 minutes, a dev server's after an hour without connections. **Preferences → Devices** lists forwarded ports on both computers, with **Stop**, which ends the forward on both.
 - If the port is in use on the other computer, the link isn't opened there and you see why.
 - `https://localhost` works too, but the other computer's browser has to trust the dev certificate.
+
+### Sign-ins that open an app
+
+Some apps sign in through the browser and are then opened by a link of their own, such as `vscode://…` or `slack://…`. Send such a sign-in to a linked computer, sign in there, and the app link comes back to this computer, where it opens the app.
+
+- If the app link is in the sign-in link (VS Code), this works by itself.
+- Otherwise click **callback** next to the computer in the picker and type the app's link name (`slack`). LinkLane fills it in when the site's name matches an app on this computer.
+
+How it works:
+
+- The other computer's LinkLane takes over that app's links for a while: until 30 seconds after one was sent back, or for 10 minutes. Then the app there gets its links back. If LinkLane is killed meanwhile, that happens the next time it starts. **Preferences → Devices** lists the apps on both computers, with **Stop**.
+- The browser there asks to open LinkLane instead of the app: allow it.
+- This computer only opens links of the app you sent the sign-in for, only from that computer, and never links to the web, files or system settings.
+- On Windows, links of an app installed from the Microsoft Store can't be taken over.
+- Both computers need a LinkLane version with this feature. An older one opens the sign-in, but doesn't send the app link back.
 
 If a computer doesn't show up:
 

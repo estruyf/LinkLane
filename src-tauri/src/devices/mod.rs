@@ -2,6 +2,7 @@
 //! network, where its picker opens. Kept in its own module so the fork stays
 //! easy to rebase on upstream.
 
+mod app_links;
 mod discovery;
 mod forward;
 mod identity;
@@ -85,6 +86,16 @@ pub trait Hooks: Send + Sync + 'static {
     fn code_done(&self);
     /// The list of devices changed.
     fn changed(&self);
+    /// Whether an app on this computer opens `scheme:` links.
+    fn opens_scheme(&self, scheme: &str) -> bool;
+    /// Opens an app link in its app.
+    fn open_app_link(&self, url: &str) -> Result<(), String>;
+    /// Makes `scheme:` links on this computer come to LinkLane until
+    /// `release_scheme`. The error says why not, to follow a colon.
+    fn capture_scheme(&self, scheme: &str) -> Result<(), String>;
+    fn release_scheme(&self, scheme: &str);
+    /// An app link couldn't be sent back to the device it is for.
+    fn app_link_failed(&self, message: &str);
 }
 
 /// Another LinkLane found on the network.
@@ -121,6 +132,8 @@ pub struct DevicesView {
     pub nearby: Vec<DeviceView>,
     /// Ports forwarded for links, both ways.
     pub forwards: Vec<forward::ForwardView>,
+    /// Apps whose links go to another device, both ways.
+    pub app_links: Vec<app_links::AppLinkView>,
 }
 
 type Tls = tokio_rustls::TlsStream<TcpStream>;
@@ -261,6 +274,9 @@ pub struct Service {
     allow_loopback: std::sync::atomic::AtomicBool,
     /// Ports forwarded for links (`forward.rs`).
     forwards: Mutex<forward::Forwards>,
+    /// App links taken for other devices, and theirs for this one
+    /// (`app_links.rs`).
+    app_links: Mutex<app_links::AppLinks>,
     /// Forwarded connections being set up at once (`forward::MAX_DIALS`).
     forward_dials: tokio::sync::Semaphore,
 }
@@ -306,6 +322,7 @@ impl Service {
             testing,
             allow_loopback: std::sync::atomic::AtomicBool::new(testing),
             forwards: Mutex::new(forward::Forwards::default()),
+            app_links: Mutex::new(app_links::AppLinks::default()),
             forward_dials: tokio::sync::Semaphore::new(forward::MAX_DIALS),
         }))
     }
@@ -382,6 +399,7 @@ impl Service {
             }
             // Offline: forwards end too (their connections with them).
             self.forwards.lock().unwrap().clear();
+            self.app_links.lock().unwrap().clear();
             // Counted under the run lock, so a run that starts after this
             // always sees it.
             if let Some(discovery) = self.discovery.lock().unwrap().take() {
@@ -805,6 +823,7 @@ impl Service {
             linked,
             nearby,
             forwards: self.forward_views(),
+            app_links: self.app_link_views(),
         }
     }
 
@@ -953,13 +972,14 @@ impl Service {
     /// Sends `url` to the linked device `id`, whose picker then opens.
     #[cfg(test)]
     pub async fn send_link(self: &Arc<Self>, id: &str, url: &str) -> Result<(), String> {
-        self.send_link_with_ports(id, url, &[]).await
+        self.send_link_with(id, url, &[], &[]).await
     }
 
     /// Sends `url` to the linked device `id`, forwarding the ports it needs
-    /// (`forward::ports_in`) plus `extra_ports` (a login whose callback isn't
-    /// in the link).
-    pub async fn send_link_with_ports(self: &Arc<Self>, id: &str, url: &str, extra_ports: &[u16]) -> Result<(), String> {
+    /// (`forward::ports_in`) plus `extra_ports`, and asking for the links of
+    /// the apps it comes back to plus `extra_apps` (a login whose callback
+    /// isn't in the link).
+    pub async fn send_link_with(self: &Arc<Self>, id: &str, url: &str, extra_ports: &[u16], extra_apps: &[String]) -> Result<(), String> {
         let Some(url) = web_url(url) else {
             return Err("Only web links can be sent.".into());
         };
@@ -977,18 +997,21 @@ impl Service {
         if !self.store.lock().unwrap().is_linked(id) {
             return Err("That device isn't linked.".into());
         }
+        let apps = self.callback_apps(&url, extra_apps)?;
         let (offers, new_grants) = self.grant_ports(id, &ports);
-        let sent = self.send_open_link(id, url.as_str(), offers).await;
+        let (app_offers, new_app_grants) = self.grant_apps(id, &apps);
+        let sent = self.send_open_link(id, url.as_str(), offers, app_offers).await;
         if sent.is_err() {
             // Not opened there: the new grants have no use.
             self.revoke(&new_grants);
+            self.revoke_apps(&new_app_grants);
         }
         sent
     }
 
-    async fn send_open_link(self: &Arc<Self>, id: &str, url: &str, forwards: Vec<forward::Offer>) -> Result<(), String> {
+    async fn send_open_link(self: &Arc<Self>, id: &str, url: &str, forwards: Vec<forward::Offer>, apps: Vec<app_links::AppOffer>) -> Result<(), String> {
         let (mut tls, name) = self.connect(id).await?;
-        send(&mut tls, &Msg::OpenLink { url: url.to_string(), forwards })
+        send(&mut tls, &Msg::OpenLink { url: url.to_string(), forwards, apps })
             .await
             .map_err(|e| friendly(&e))?;
         match timeout(STEP_TIMEOUT, recv(&mut tls)).await {
@@ -1294,7 +1317,7 @@ impl Service {
     async fn answer_message(self: &Arc<Self>, mut tls: Tls, peer_id: &str, name: &str, linked: bool, msg: Msg) -> io::Result<()> {
         let peer_id = peer_id.to_string();
         match msg {
-            Msg::OpenLink { url, forwards } => {
+            Msg::OpenLink { url, forwards, apps } => {
                 if !linked {
                     let sent = send(&mut tls, &Msg::NotLinked).await;
                     if sent.is_ok() {
@@ -1308,7 +1331,8 @@ impl Service {
                 };
                 // Listening before the link opens, so its first request
                 // already reaches the other device.
-                if let Err(message) = self.open_forwards(&peer_id, &forwards).await {
+                let ready = self.open_forwards(&peer_id, &forwards).await.and_then(|()| self.capture_apps(&peer_id, &apps));
+                if let Err(message) = ready {
                     log::info!("devices: didn't open a link from {name}: {message}");
                     return reply_error(&mut tls, &message).await;
                 }
@@ -1329,6 +1353,10 @@ impl Service {
                 let sent = send(&mut tls, &Msg::Ok).await;
                 self.update_running();
                 sent
+            }
+            Msg::AppLink { grant, url } => {
+                let answer = self.accept_app_link(&peer_id, &grant, &url);
+                send(&mut tls, &answer).await
             }
             Msg::StopForward { grant } => {
                 self.forward_stopped_by(&peer_id, &grant);

@@ -70,7 +70,13 @@ pub fn ports_in(url: &Url) -> Vec<(u16, Kind)> {
             add(&mut found, port, Kind::DevServer);
         }
     }
-    scan_params(url, 0, &mut found);
+    links_in(url, &mut |link| {
+        if is_web(link) && is_loopback(link) {
+            if let Some(port) = link.port_or_known_default() {
+                add(&mut found, port, Kind::Callback);
+            }
+        }
+    });
     found.truncate(MAX_PORTS);
     found
 }
@@ -87,7 +93,17 @@ pub fn add(found: &mut Vec<(u16, Kind)>, port: u16, kind: Kind) {
     }
 }
 
-fn scan_params(url: &Url, depth: usize, found: &mut Vec<(u16, Kind)>) {
+fn is_web(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+}
+
+/// Calls `visit` for every link in `url`'s query or fragment (decoded once or
+/// twice), also inside links in links.
+pub(super) fn links_in(url: &Url, visit: &mut dyn FnMut(&Url)) {
+    scan_params(url, 0, visit);
+}
+
+fn scan_params(url: &Url, depth: usize, visit: &mut dyn FnMut(&Url)) {
     if depth >= MAX_DEPTH {
         return;
     }
@@ -96,25 +112,20 @@ fn scan_params(url: &Url, depth: usize, found: &mut Vec<(u16, Kind)>) {
         values.extend(url::form_urlencoded::parse(fragment.as_bytes()).map(|(_, v)| v.into_owned()));
     }
     for value in values {
-        scan_value(&value, depth, found);
+        scan_value(&value, depth, visit);
     }
 }
 
-fn scan_value(value: &str, depth: usize, found: &mut Vec<(u16, Kind)>) {
+fn scan_value(value: &str, depth: usize, visit: &mut dyn FnMut(&Url)) {
     // Encoded once more inside another value: decode again.
     let decoded = percent_encoding::percent_decode_str(value).decode_utf8_lossy();
     for candidate in [value, decoded.as_ref()] {
         let Ok(inner) = Url::parse(candidate) else {
             continue;
         };
-        if matches!(inner.scheme(), "http" | "https") {
-            if is_loopback(&inner) {
-                if let Some(port) = inner.port_or_known_default() {
-                    add(found, port, Kind::Callback);
-                }
-            } else {
-                scan_params(&inner, depth + 1, found);
-            }
+        visit(&inner);
+        if is_web(&inner) && !is_loopback(&inner) {
+            scan_params(&inner, depth + 1, visit);
         }
         return;
     }
@@ -160,13 +171,13 @@ impl Lifetime {
         self.used = false;
     }
 
-    fn opened(&mut self, now: Instant) {
+    pub(super) fn opened(&mut self, now: Instant) {
         self.open += 1;
         self.used = true;
         self.last = now;
     }
 
-    fn closed(&mut self, now: Instant) {
+    pub(super) fn closed(&mut self, now: Instant) {
         self.open = self.open.saturating_sub(1);
         self.last = now;
     }
@@ -322,11 +333,11 @@ async fn pipe(port: u16, mut local: TcpStream, mut remote: Tls, mut stop: watch:
 }
 
 /// The grant id handed out: 128 random bits, hex.
-fn new_grant() -> String {
+pub(super) fn new_grant() -> String {
     hex::encode(rand::random::<[u8; 16]>())
 }
 
-fn valid_grant(grant: &str) -> bool {
+pub(super) fn valid_grant(grant: &str) -> bool {
     grant.len() == 32 && grant.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -610,14 +621,16 @@ impl Service {
 
     /// Drops the forwards with `device` (unlinked).
     pub(super) fn drop_forwards_of(&self, device: &str) {
-        if self.forwards.lock().unwrap().drop_device(device) {
+        let ports = self.forwards.lock().unwrap().drop_device(device);
+        if self.app_links.lock().unwrap().drop_device(device) || ports {
             self.hooks.changed();
         }
     }
 
     /// Drops the forwards that ended; run at every address check.
     pub(super) fn sweep_forwards(&self) {
-        if self.forwards.lock().unwrap().sweep(Instant::now()) {
+        let ports = self.forwards.lock().unwrap().sweep(Instant::now());
+        if self.app_links.lock().unwrap().sweep(Instant::now()) || ports {
             self.hooks.changed();
         }
     }
@@ -626,6 +639,15 @@ impl Service {
     /// it ends there too (if it can't be reached, it ends there by its
     /// `Lifetime`).
     pub fn stop_forward(self: &Arc<Self>, key: &str) {
+        if let Some(grant) = key.strip_prefix("app:") {
+            let stopped = self.app_links.lock().unwrap().stop(grant);
+            if let Some(device) = stopped {
+                self.hooks.changed();
+                let (this, grant) = (self.clone(), grant.to_string());
+                tauri::async_runtime::spawn(async move { this.tell_forward_stopped(&device, &grant).await });
+            }
+            return;
+        }
         let stopped = {
             let mut forwards = self.forwards.lock().unwrap();
             match key.split_once(':') {
@@ -678,7 +700,7 @@ impl Service {
         for port in &ports {
             log::info!("devices: the other device stopped the forward of localhost:{port}");
         }
-        if !ports.is_empty() {
+        if self.app_links.lock().unwrap().stopped_by(device, grant) || !ports.is_empty() {
             self.hooks.changed();
         }
     }

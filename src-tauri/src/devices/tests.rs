@@ -11,6 +11,12 @@ struct TestHooks {
     service: Mutex<std::sync::Weak<Service>>,
     /// (failed tries, locked, a request still open) whenever a code is done.
     at_code_done: Mutex<Vec<(u32, bool, bool)>>,
+    /// Schemes whose links come to this device (`capture_scheme`).
+    captured: Mutex<Vec<String>>,
+    /// Another app holds on to its links.
+    cant_capture: std::sync::atomic::AtomicBool,
+    app_links: Mutex<Vec<String>>,
+    app_link_errors: Mutex<Vec<String>>,
 }
 
 impl Hooks for TestHooks {
@@ -29,6 +35,26 @@ impl Hooks for TestHooks {
     }
     fn changed(&self) {
         self.changes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    fn opens_scheme(&self, scheme: &str) -> bool {
+        matches!(scheme, "myapp" | "slack")
+    }
+    fn open_app_link(&self, url: &str) -> Result<(), String> {
+        self.app_links.lock().unwrap().push(url.to_string());
+        Ok(())
+    }
+    fn capture_scheme(&self, scheme: &str) -> Result<(), String> {
+        if self.cant_capture.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("its app keeps them".into());
+        }
+        self.captured.lock().unwrap().push(scheme.to_string());
+        Ok(())
+    }
+    fn release_scheme(&self, scheme: &str) {
+        self.captured.lock().unwrap().retain(|s| s != scheme);
+    }
+    fn app_link_failed(&self, message: &str) {
+        self.app_link_errors.lock().unwrap().push(message.to_string());
     }
 }
 
@@ -780,7 +806,7 @@ async fn the_receiver_refuses_non_web_links_too() {
     link(&a, &b).await;
     // A sender without its own check.
     let (mut tls, _) = a.service.connect(b.service.my_id()).await.unwrap();
-    send(&mut tls, &Msg::OpenLink { url: "file:///etc/passwd".into(), forwards: vec![] }).await.unwrap();
+    send(&mut tls, &Msg::OpenLink { url: "file:///etc/passwd".into(), forwards: vec![], apps: vec![] }).await.unwrap();
     match recv(&mut tls).await.unwrap() {
         Msg::Error { message } => assert!(message.contains("Only web links"), "{message}"),
         other => panic!("{other:?}"),
@@ -964,7 +990,7 @@ async fn forwards_a_login_callback_and_extra_ports() {
     let (a, b) = linked_pair().await;
     let (callback, extra) = (echo_server().await, echo_server().await);
     let url = format!("https://login.example.com/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A{callback}%2Fcb");
-    a.service.send_link_with_ports(b.service.my_id(), &url, &[extra]).await.unwrap();
+    a.service.send_link_with(b.service.my_id(), &url, &[extra], &[]).await.unwrap();
     for port in [callback, extra] {
         let mut tcp = connect_forward(&b, port).await;
         assert_eq!(ask(&mut tcp, b"code").await, b"echo:code");
@@ -1079,11 +1105,11 @@ async fn refuses_offers_it_doesnt_understand() {
     let good = "0".repeat(32);
     for forwards in [vec![offer(80, "short")], vec![offer(0, &good)], (1..=5).map(|p| offer(p, &good)).collect()] {
         let (mut tls, _) = a.service.connect(b.service.my_id()).await.unwrap();
-        send(&mut tls, &Msg::OpenLink { url: "http://localhost/".into(), forwards }).await.unwrap();
+        send(&mut tls, &Msg::OpenLink { url: "http://localhost/".into(), forwards, apps: vec![] }).await.unwrap();
         assert!(matches!(recv(&mut tls).await.unwrap(), Msg::Error { .. }));
     }
     assert!(b.hooks.opened.lock().unwrap().is_empty());
-    let err = a.service.send_link_with_ports(b.service.my_id(), "http://localhost:1/", &[2, 3, 4, 5]).await.unwrap_err();
+    let err = a.service.send_link_with(b.service.my_id(), "http://localhost:1/", &[2, 3, 4, 5], &[]).await.unwrap_err();
     assert!(err.contains("At most 4 ports"), "{err}");
 }
 
@@ -1102,4 +1128,98 @@ async fn open_forwards_dont_take_the_handshake_slots() {
     // a still takes links.
     b.service.send_link(a.service.my_id(), "https://example.com/").await.unwrap();
     assert_eq!(*a.hooks.opened.lock().unwrap(), ["https://example.com/"]);
+}
+
+// ---- App links as a login's callback (app_links.rs) ----
+
+const APP_LOGIN: &str = "https://login.example.com/authorize?redirect_uri=myapp%3A%2F%2Fcallback";
+
+#[tokio::test]
+async fn sends_an_app_callback_back_to_the_app() {
+    let (a, b) = linked_pair().await;
+    a.service.send_link(b.service.my_id(), APP_LOGIN).await.unwrap();
+    assert_eq!(*b.hooks.opened.lock().unwrap(), [APP_LOGIN]);
+    assert_eq!(*b.hooks.captured.lock().unwrap(), ["myapp"]);
+    let (sent, got) = (a.service.view().app_links, b.service.view().app_links);
+    assert_eq!((sent[0].scheme.as_str(), sent[0].capturing, sent[0].device.as_str()), ("myapp", false, "PC"));
+    assert_eq!((got[0].scheme.as_str(), got[0].capturing, got[0].device.as_str()), ("myapp", true, "Mac"));
+
+    // Other links on the receiver aren't touched.
+    assert!(!b.service.take_app_link("https://example.com/"));
+    assert!(!b.service.take_app_link("slack://open"));
+    assert!(b.service.take_app_link("myapp://callback?code=1"));
+    assert!(eventually(|| !a.hooks.app_links.lock().unwrap().is_empty()).await);
+    assert_eq!(*a.hooks.app_links.lock().unwrap(), ["myapp://callback?code=1"]);
+    assert!(b.hooks.app_link_errors.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_app_typed_by_the_user_has_to_work_on_both_sides() {
+    let (a, b) = linked_pair().await;
+    let (id, url) = (b.service.my_id(), "https://app.slack.com/signin");
+    assert_eq!(a.service.suggest_app(url).as_deref(), Some("slack"));
+    assert_eq!(a.service.suggest_app("https://slack.example.org.uk").as_deref(), Some("slack"));
+    assert_eq!(a.service.suggest_app("https://example.slack/"), None, "not the top-level domain");
+    let err = a.service.send_link_with(id, url, &[], &["nosuchapp".into()]).await.unwrap_err();
+    assert_eq!(err, "No app on this computer opens nosuchapp: links.");
+
+    b.hooks.cant_capture.store(true, std::sync::atomic::Ordering::Relaxed);
+    let err = a.service.send_link_with(id, url, &[], &["slack".into()]).await.unwrap_err();
+    assert_eq!(err, "PC can't send slack: links back: its app keeps them.");
+    assert!(b.hooks.opened.lock().unwrap().is_empty() && a.service.view().app_links.is_empty());
+    // Only found in the link: opens as it did before.
+    a.service.send_link(id, APP_LOGIN).await.unwrap();
+    assert_eq!(b.hooks.opened.lock().unwrap().len(), 1);
+
+    b.hooks.cant_capture.store(false, std::sync::atomic::Ordering::Relaxed);
+    a.service.send_link_with(id, url, &[], &["slack".into()]).await.unwrap();
+    assert_eq!(*b.hooks.captured.lock().unwrap(), ["slack"]);
+}
+
+#[tokio::test]
+async fn an_app_grant_works_only_for_its_device_and_app() {
+    let (a, b) = linked_pair().await;
+    a.service.send_link(b.service.my_id(), APP_LOGIN).await.unwrap();
+    let grant = a.service.view().app_links[0].key.replace("app:", "");
+    let (b_id, a_service) = (b.service.my_id(), &a.service);
+    assert_eq!(a_service.accept_app_link("someone else", &grant, "myapp://x"), Msg::ForwardEnded);
+    assert_eq!(a_service.accept_app_link(b_id, &"0".repeat(32), "myapp://x"), Msg::ForwardEnded);
+    for other in ["slack://x", "https://example.com/", "file:///c:/x", "ms-settings:about"] {
+        assert!(matches!(a_service.accept_app_link(b_id, &grant, other), Msg::Error { .. }), "{other}");
+    }
+    assert!(a.hooks.app_links.lock().unwrap().is_empty());
+    assert_eq!(a_service.accept_app_link(b_id, &grant, "myapp://x"), Msg::Ok);
+}
+
+#[tokio::test]
+async fn gives_the_app_links_back_when_it_ends() {
+    let (a, b) = linked_pair().await;
+    let taken = || !b.hooks.captured.lock().unwrap().is_empty();
+    // Stop on either side.
+    for stop_on in [&a, &b] {
+        a.service.send_link(b.service.my_id(), APP_LOGIN).await.unwrap();
+        assert!(taken());
+        stop_on.service.stop_forward(&stop_on.service.view().app_links[0].key);
+        assert!(eventually(|| !taken() && a.service.view().app_links.is_empty()).await);
+    }
+    // The sender no longer waits for it.
+    a.service.send_link(b.service.my_id(), APP_LOGIN).await.unwrap();
+    a.service.app_links.lock().unwrap().clear();
+    assert!(b.service.take_app_link("myapp://callback"));
+    assert!(eventually(|| !b.hooks.app_link_errors.lock().unwrap().is_empty()).await);
+    assert!(!taken());
+    // Unlinked, and LinkLane quitting.
+    a.service.send_link(b.service.my_id(), APP_LOGIN).await.unwrap();
+    b.service.stop_for_good();
+    assert!(!taken());
+}
+
+#[tokio::test]
+async fn an_app_link_isnt_sent_back_and_forth() {
+    let (a, b) = linked_pair().await;
+    a.service.send_link(b.service.my_id(), APP_LOGIN).await.unwrap();
+    b.service.send_link(a.service.my_id(), APP_LOGIN).await.unwrap();
+    assert!(b.service.take_app_link("myapp://callback"));
+    assert!(eventually(|| !a.hooks.app_links.lock().unwrap().is_empty()).await);
+    assert!(a.hooks.captured.lock().unwrap().is_empty(), "opens in the app here, not in LinkLane");
 }

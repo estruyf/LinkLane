@@ -177,6 +177,32 @@ pub fn profile_source(app_name: &str) -> Option<crate::profiles::Source> {
     Some(crate::profiles::Source { family, dir: dirs::data_dir()?.join(dir) })
 }
 
+/// Whether an app on this computer opens `scheme:` links.
+pub fn opens_scheme(scheme: &str) -> bool {
+    use objc2_app_kit::NSWorkspace;
+    use objc2_foundation::{NSString, NSURL};
+    NSURL::URLWithString(&NSString::from_str(&format!("{scheme}://x")))
+        .and_then(|url| NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&url))
+        .is_some()
+}
+
+/// Opens an app link in its app.
+pub fn open_app_link(url: &str) -> Result<(), String> {
+    match Command::new("open").arg(url).status() {
+        Ok(status) if status.success() => Ok(()),
+        _ => Err("macOS couldn't open its app.".into()),
+    }
+}
+
+/// Makes `scheme:` links open LinkLane until `release_scheme`.
+pub fn capture_scheme(_scheme: &str) -> Result<(), String> {
+    Err("LinkLane can't do that on a Mac yet".into())
+}
+
+pub fn release_scheme(_scheme: &str) {}
+
+pub fn release_all_schemes() {}
+
 pub fn is_default_browser() -> bool {
     log::debug!("is_default_browser: checking default HTTP handler via swift");
 

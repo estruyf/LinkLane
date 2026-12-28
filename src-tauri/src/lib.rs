@@ -42,6 +42,10 @@ pub fn run() {
     // the new process before the other plugins start.
     #[cfg(windows)]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+        // An app link comes here only while its links are taken for a device.
+        if args.iter().skip(1).any(|arg| devices::commands::take_app_link(app, arg)) {
+            return;
+        }
         match platform::url_from_args(&args) {
             Some(url) => handle_incoming_url(app, &url),
             // Started again from the Start menu: show something.
@@ -94,6 +98,7 @@ pub fn run() {
             devices::commands::allow_device_linking,
             devices::commands::cancel_incoming_device_link,
             devices::commands::unlink_device,
+            devices::commands::suggest_callback_app,
             devices::commands::send_to_device,
             devices::commands::stop_forward,
         ])
@@ -137,6 +142,9 @@ pub fn run() {
                 handle_incoming_url(app.handle(), &url);
             }
 
+            // App links still taken when LinkLane was killed or crashed.
+            platform::release_all_schemes();
+
             // Linked devices on the local network.
             match devices::Service::new(
                 devices::default_dir(),
@@ -179,6 +187,10 @@ pub fn run() {
 }
 
 pub(crate) fn handle_incoming_url(app: &tauri::AppHandle, url: &str) {
+    if devices::commands::take_app_link(app, url) {
+        return;
+    }
+
     // Store URL in state
     let state = app.state::<AppState>();
     {

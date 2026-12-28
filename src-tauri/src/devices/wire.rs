@@ -17,6 +17,7 @@ use rustls::{DigitallySignedStruct, DistinguishedName, SignatureScheme};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+use super::app_links::AppOffer;
 use super::forward::Offer;
 use super::identity::{device_id, Identity};
 
@@ -34,16 +35,22 @@ pub enum Msg {
     /// First message from each side.
     Hello { v: u32, name: String },
     /// Open this link in your picker, after listening on `localhost` for the
-    /// `forwards` (see `forward.rs`).
+    /// `forwards` (see `forward.rs`) and taking the links of `apps` (see
+    /// `app_links.rs`; a LinkLane from before 0.5 ignores those).
     OpenLink {
         url: String,
         #[serde(default)]
         forwards: Vec<Offer>,
+        #[serde(default)]
+        apps: Vec<AppOffer>,
     },
     /// Forward this connection to `localhost` on your side, on the port of
     /// `grant`. Answered with `ok` (then raw bytes both ways), `error`, or
     /// `forward_ended`.
     Forward { grant: String },
+    /// The login you sent me came back with this app link: open it in the app
+    /// of `grant`. Answered with `ok`, `error` or `forward_ended`.
+    AppLink { grant: String, url: String },
     /// The grant ended: close the listener for it.
     ForwardEnded,
     /// The sender stopped the forward `grant` (Stop in the Devices tab, on
@@ -289,6 +296,7 @@ mod tests {
         let msg = Msg::OpenLink {
             url: "http://localhost:5173/".into(),
             forwards: vec![Offer { port: 5173, grant: "0".repeat(32), kind: super::super::forward::Kind::DevServer }],
+            apps: vec![AppOffer { scheme: "myapp".into(), grant: "1".repeat(32), required: true }],
         };
         send(&mut a, &msg).await.unwrap();
         assert_eq!(recv(&mut b).await.unwrap(), msg);
@@ -309,7 +317,7 @@ mod tests {
     #[tokio::test]
     async fn doesnt_send_a_huge_message() {
         let (mut a, _b) = tokio::io::duplex(1024);
-        let msg = Msg::OpenLink { url: format!("https://example.com/{}", "a".repeat(MAX_LEN)), forwards: vec![] };
+        let msg = Msg::OpenLink { url: format!("https://example.com/{}", "a".repeat(MAX_LEN)), forwards: vec![], apps: vec![] };
         let result = tokio::time::timeout(std::time::Duration::from_secs(2), send(&mut a, &msg)).await;
         let err = result.expect("refused at once").unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);

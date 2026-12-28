@@ -2355,6 +2355,8 @@ dependencies = [
  "if-addrs",
  "log",
  "mdns-sd",
+ "objc2-app-kit",
+ "objc2-foundation",
  "percent-encoding",
  "png 0.17.16",
  "rand 0.8.5",

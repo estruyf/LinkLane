@@ -47,6 +47,10 @@ hex = "0.4"
 rand = "0.8"
 
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWorkspace"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSURL"] }
+
 [target.'cfg(windows)'.dependencies]
 tauri-plugin-single-instance = "~2.3"
 windows-registry = "0.5"

@@ -5,6 +5,17 @@ All notable changes to LinkLane are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Sign-ins that open an app work on linked devices.** Some apps sign in
+  through the browser and are then opened by their own link (`vscode://`,
+  `slack://`). Send such a sign-in to another computer and that link comes
+  back to this one and opens the app here. If the app isn't in the sign-in
+  link, click **callback** (it was **:port**) next to the computer in the
+  picker and type its name.
+
 ## [0.4.0] - 2026-12-07
 
 ### Added

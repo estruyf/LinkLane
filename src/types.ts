@@ -48,6 +48,19 @@ export interface DevicesView {
   nearby: DeviceView[];
   /** Ports forwarded for links to localhost, both ways. */
   forwards: ForwardView[];
+  /** Apps whose links go to another device, both ways. */
+  app_links: AppLinkView[];
+}
+
+export interface AppLinkView {
+  /** For `stop_forward`. */
+  key: string;
+  /** `slack` for `slack://…` links. */
+  scheme: string;
+  /** The other device's name. */
+  device: string;
+  /** True: this computer sends the links to `device`. False: `device` sends them here. */
+  capturing: boolean;
 }
 
 export interface ForwardView {
