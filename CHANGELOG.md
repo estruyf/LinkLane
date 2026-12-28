@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Copy the link code.** When another computer asks to link, a Copy button
+  next to the code in Preferences › Devices, for pasting it on the other
+  computer through a shared clipboard or a remote session.
+
 ### Fixed
 
 - **Settings no longer get lost when the file can't be read.** The defaults
