@@ -89,18 +89,25 @@ fn app_here(state: &AppState, scheme: &str) -> Option<String> {
     platform::scheme_app(scheme, before.as_deref())
 }
 
-/// Opens an app link in its app on this computer. `None`: not an app link.
-pub fn open_here(state: &AppState, raw: &str) -> Option<Result<(), String>> {
-    let url = app_url(raw)?;
+/// Opens an app link in its app on this computer, and waits until that runs.
+fn open_here(state: &AppState, url: &Url) -> Result<(), String> {
     // The link itself isn't logged: a sign-in's holds a secret.
     let scheme = url.scheme();
-    Some(match app_here(state, scheme) {
+    match app_here(state, scheme) {
         Some(app) => {
             log::info!("opening a {scheme}: link in its app");
             platform::open_with(&app, url.as_str())
         }
         None => Err(format!("There is no app for {scheme}: links.")),
-    })
+    }
+}
+
+const NOT_AN_APP_LINK: &str = "That isn't an app link.";
+
+/// The picker opens the app link `url` here.
+#[tauri::command(async)]
+pub fn open_app_link(state: State<'_, AppState>, url: String) -> Result<(), String> {
+    open_here(&state, &app_url(&url).ok_or(NOT_AN_APP_LINK)?)
 }
 
 /// Opens an app link a linked device sent. Only with a prefix on this
@@ -112,12 +119,12 @@ pub fn open_from_device(app: &tauri::AppHandle, raw: &str) -> Result<(), String>
         return Ok(());
     }
     let state = app.state::<AppState>();
-    let url = app_url(raw).ok_or("That isn't an app link.")?;
+    let url = app_url(raw).ok_or(NOT_AN_APP_LINK)?;
     let is_listed = listed(&state.settings.lock().unwrap(), url.scheme()).is_some();
     if !is_listed {
         return Err(format!("Add {}: to App links in its LinkLane first (Preferences, Devices).", url.scheme()));
     }
-    open_here(&state, raw).unwrap_or(Ok(()))
+    open_here(&state, &url)
 }
 
 /// For the picker: the app on this computer that opens the app link `url`.
@@ -208,8 +215,14 @@ pub fn give_back(prefix: &LinkPrefix) -> bool {
 pub fn take_listed(state: &AppState) {
     let prefixes = state.settings.lock().unwrap().link_prefixes.clone();
     for scheme in prefixes.iter().map(|p| &p.scheme).filter(|s| !platform::scheme_is_ours(s)) {
-        if let Err(e) = platform::take_scheme(scheme) {
-            log::warn!("couldn't take {scheme}: links again: {e}");
+        match platform::take_scheme(scheme) {
+            Err(e) => log::warn!("couldn't take {scheme}: links again: {e}"),
+            Ok(before) => {
+                // The user removed it just now.
+                if listed(&state.settings.lock().unwrap(), scheme).is_none() {
+                    platform::give_back_scheme(scheme, before.as_deref());
+                }
+            }
         }
     }
 }

@@ -56,10 +56,12 @@ export default function PickerWindow() {
   const shownLink = useRef(0);
 
   // Shows a message instead of the list for a while.
+  const messageTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const showMessage = useCallback((message: string, ms: number, thenHide: boolean) => {
     const link = shownLink.current;
     setNoUrlMessage(message);
-    setTimeout(() => {
+    clearTimeout(messageTimer.current);
+    messageTimer.current = setTimeout(() => {
       if (shownLink.current !== link) return;
       setNoUrlMessage("");
       if (thenHide) getCurrentWebviewWindow().hide();
@@ -80,9 +82,13 @@ export default function PickerWindow() {
     [showMessage],
   );
 
+  // The link being opened: a held Enter mustn't open it twice.
+  const launching = useRef(-1);
   const launch = useCallback(
-    (app: InstalledApp, keys: { shiftKey: boolean; altKey: boolean }) => {
-      if (!url) return;
+    async (app: InstalledApp, keys: { shiftKey: boolean; altKey: boolean }) => {
+      const link = shownLink.current;
+      if (!url || launching.current === link) return;
+      launching.current = link;
       const args = {
         appName: app.name,
         profile: app.profile,
@@ -90,9 +96,13 @@ export default function PickerWindow() {
         isPrivate: keys.shiftKey,
         isBackground: keys.altKey,
       };
-      handOver(() => invoke("launch_browser", args), `Couldn't open it in ${app.name}.`);
+      await handOver(
+        () => (isAppLink ? invoke("open_app_link", { url }) : invoke("launch_browser", args)),
+        `Couldn't open it in ${app.name}.`,
+      );
+      if (launching.current === link) launching.current = -1;
     },
-    [url, handOver],
+    [url, isAppLink, handOver],
   );
 
   // Sends the link to a linked device, whose own picker then opens.
