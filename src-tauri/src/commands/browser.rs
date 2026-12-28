@@ -74,7 +74,7 @@ pub fn launch_browser(
 #[tauri::command]
 pub fn copy_url_to_clipboard(app: tauri::AppHandle, url: String) -> Result<(), String> {
     use tauri_plugin_clipboard_manager::ClipboardExt;
-    app.clipboard().write_text(&url).map_err(|e| e.to_string())?;
+    app.clipboard().write_text(&url).map_err(|e| format!("Couldn't copy it. {e}"))?;
     #[cfg(target_os = "macos")]
     crate::sign_in::opened_here(&url)?;
     Ok(())

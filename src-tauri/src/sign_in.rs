@@ -115,7 +115,8 @@ fn stopped(app: &AppHandle, id: &str) {
         // macOS waits for this, and hands over no other sign-in before.
         cancel(&w.request);
         // The picker still asks where to open its page.
-        if let Some(picker) = app.get_webview_window("picker").filter(|_| !w.opened) {
+        let asks = !w.opened && *app.state::<AppState>().current_url.lock().unwrap() == w.url;
+        if let Some(picker) = app.get_webview_window("picker").filter(|_| asks) {
             picker.hide().ok();
         }
     }

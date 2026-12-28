@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 interface Props {
   url: string;
   /** Hides the picker after `how`, or shows why it failed. */
-  handOver: (how: () => Promise<unknown>, failed: string) => Promise<void>;
+  handOver: (how: () => Promise<unknown>, failed?: string) => Promise<void>;
 }
 
 export default function UrlBar({ url, handOver }: Props) {
@@ -16,7 +16,7 @@ export default function UrlBar({ url, handOver }: Props) {
       setCopied(true);
       await new Promise((resolve) => setTimeout(resolve, 800));
       setCopied(false);
-    }, "Couldn't copy it.");
+    });
 
   if (!url) return null;
 
