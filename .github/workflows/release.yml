@@ -120,6 +120,18 @@ jobs:
           echo "Note: Building Windows ARM (aarch64-pc-windows-msvc) on GitHub hosted x86 runners may require Visual Studio ARM toolchain/linker support."
           echo "If you encounter linker errors, consider using a self-hosted Windows ARM64 runner or provisioning the Visual Studio components for ARM64."
 
+      # Without the secret LinkLane builds as before, and macOS keeps sign-in
+      # windows in Safari.
+      - name: Set up macOS sign-in windows
+        id: sign_in
+        env:
+          APPLE_PROVISIONING_PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
+        run: |
+          [ -n "$APPLE_PROVISIONING_PROFILE" ] || exit 0
+          echo "$APPLE_PROVISIONING_PROFILE" | base64 --decode > "$RUNNER_TEMP/LinkLane.provisionprofile"
+          CONFIG="$(src-tauri/macos/sign-in-build.sh "$RUNNER_TEMP/LinkLane.provisionprofile")"
+          echo "args=--config $CONFIG" >> "$GITHUB_OUTPUT"
+
       # With an empty tagName this only builds; with a tag it also creates the
       # release and attaches LinkLane_<version>_aarch64.dmg, which is the file
       # the cask downloads.
@@ -133,7 +145,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          args: ${{ matrix.args }}
+          args: ${{ matrix.args }} ${{ steps.sign_in.outputs.args }}
           tagName: ${{ steps.meta.outputs.tag }}
           releaseName: "LinkLane v${{ steps.meta.outputs.version }}"
           releaseBody: "macOS: download the `.dmg` below, or install with `brew install --cask estruyf/tap/linklane`. Windows: download and run `LinkLane_${{ steps.meta.outputs.version }}_x64-setup.exe` (not code-signed yet, so SmartScreen may warn). See the [changelog](https://github.com/estruyf/LinkLane/blob/main/CHANGELOG.md) for what changed."

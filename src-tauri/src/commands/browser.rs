@@ -21,6 +21,7 @@ pub(crate) fn is_launchable_url(url: &str) -> bool {
 
 #[tauri::command]
 pub fn launch_browser(
+    #[cfg(target_os = "macos")] app: tauri::AppHandle,
     state: State<'_, AppState>,
     app_name: String,
     profile: Option<String>,
@@ -37,6 +38,9 @@ pub fn launch_browser(
     if let Some(opened) = crate::app_links::open_here(&state, &url) {
         return opened;
     }
+
+    #[cfg(target_os = "macos")]
+    crate::sign_in::opened_here(&app, &url)?;
 
     let known = known_apps();
     let known_app = known.get(app_name.as_str());
@@ -70,6 +74,10 @@ pub fn launch_browser(
 #[tauri::command]
 pub fn copy_url_to_clipboard(app: tauri::AppHandle, url: String) -> bool {
     use tauri_plugin_clipboard_manager::ClipboardExt;
+    #[cfg(target_os = "macos")]
+    if crate::sign_in::opened_here(&app, &url).is_err() {
+        return false;
+    }
     app.clipboard().write_text(url).is_ok()
 }
 

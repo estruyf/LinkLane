@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Preferences › Devices, and the picker asks where to open them: in the app
   on this computer, or on a linked computer. So you can sign in on one
   computer to an app on another.
+- **macOS sign-in windows.** When an app signs in through macOS (“App” Wants
+  to Use “website” to Sign In), the picker opens, and you can sign in with any
+  browser or on a linked computer. Before, these always opened in Safari.
 
 ### Fixed
 

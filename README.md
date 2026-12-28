@@ -70,9 +70,18 @@ Good to know:
 - A linked computer can only open links here with a prefix on this computer's own list. Links to the web, files, mail and system settings can't be listed.
 - **Windows** sends these links to LinkLane at once, except for apps from the Microsoft Store. There it asks which app to use: choose LinkLane, and Always. Or choose it in Settings › Apps › Default apps › LinkLane.
 - **macOS** sends these links to LinkLane at once, without asking. Keep only one copy of LinkLane on the Mac: macOS can send the links to another copy.
-- Some Mac apps sign in through a macOS sign-in window (“App” Wants to Use “website” to Sign In) instead of a normal link. LinkLane doesn't see those, so such a sign-in can't be done on another computer.
 - If you install a Store app after you added its prefix, remove the prefix and add it again, so LinkLane knows the app.
 - **Remove** gives the links back to the app.
+
+#### macOS sign-in windows
+
+Some Mac apps don't open a normal link to sign in, but ask macOS for a sign-in window (“App” Wants to Use “website” to Sign In). With LinkLane as the default browser, the picker opens for those too, and LinkLane gives the result back to the app.
+
+- **In a browser on this Mac:** nothing to set up. While the sign-in is open, LinkLane catches the app's links, and gives them back to the app after.
+- **On a linked computer:** add the app's prefix to App links on that computer, and send the result back to this Mac from its picker. It needn't be on this Mac's list: while an app here waits for it, a linked computer may send that one kind of link.
+- Closing the picker cancels the sign-in. If you opened the page but won't finish, choose **Cancel Sign-in** in LinkLane's menu bar menu. LinkLane does it after 10 minutes. macOS handles one sign-in at a time, so the next one waits until then.
+- Private sign-ins, and ones that end on a web page instead of an app link, still open in Safari.
+- Only builds with a provisioning profile get these, see [Build](#build-with-macos-sign-in-windows). In others they open in Safari.
 
 If a computer doesn't show up:
 
@@ -145,6 +154,16 @@ If you don't have the key, build without the update bundle:
 ```bash
 npm run tauri build -- --config '{"bundle":{"createUpdaterArtifacts":false}}'
 ```
+
+#### Build with macOS sign-in windows
+
+macOS only hands sign-in windows to an app signed with a provisioning profile. Make one at developer.apple.com for the App ID `com.eliostruyf.linklane`, type Developer ID, with the certificate you sign with, and build with it:
+
+```bash
+npm run tauri build -- --config "$(src-tauri/macos/sign-in-build.sh LinkLane.provisionprofile)"
+```
+
+For releases, put the profile in the `APPLE_PROVISIONING_PROFILE` secret (`base64 -i LinkLane.provisionprofile`). Without it, the release is built as before. Start the app once before you publish: with a profile that doesn't match the certificate, macOS won't open it.
 
 ## Setting as Default Browser
 

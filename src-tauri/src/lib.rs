@@ -5,6 +5,8 @@ mod devices;
 mod platform;
 mod profiles;
 mod settings;
+#[cfg(target_os = "macos")]
+mod sign_in;
 mod state;
 mod tray;
 
@@ -113,6 +115,9 @@ pub fn run() {
             // Set up system tray
             tray::setup_tray(app)?;
 
+            #[cfg(target_os = "macos")]
+            sign_in::start(app.handle());
+
             // Listen for deep-link URLs
             let handle = app.handle().clone();
             app.listen("deep-link://new-url", move |event| {
@@ -176,6 +181,8 @@ pub fn run() {
             // Say goodbye on the network, so other devices drop this one at
             // once (also before an update restarts LinkLane).
             if let tauri::RunEvent::Exit = event {
+                #[cfg(target_os = "macos")]
+                sign_in::cancel_all(app);
                 if let Some(service) = app.try_state::<std::sync::Arc<devices::Service>>() {
                     service.stop_for_good();
                 }
@@ -184,6 +191,12 @@ pub fn run() {
 }
 
 pub(crate) fn handle_incoming_url(app: &tauri::AppHandle, url: &str) {
+    // The link a sign-in window waits for goes to its app.
+    #[cfg(target_os = "macos")]
+    if sign_in::finish(app, url) {
+        return;
+    }
+
     // Store URL in state
     let state = app.state::<AppState>();
     {

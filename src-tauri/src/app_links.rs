@@ -35,12 +35,23 @@ const NOT_APP_PREFIXES: [&str; 7] = ["ms-", "microsoft", "windows", "search-", "
 
 /// Whether `scheme` (lowercase) can be an app's own link prefix.
 fn is_app_scheme(scheme: &str) -> bool {
-    // One letter is a Windows drive (`C:\...`).
-    (2..=64).contains(&scheme.len())
+    is_scheme(scheme) && !NOT_APP_PREFIXES.iter().any(|p| scheme.starts_with(p))
+}
+
+/// Whether a macOS app may wait for a `scheme:` link to end its sign-in. Wider
+/// than the list: the app here asks for it, and only until the sign-in is over.
+#[cfg(target_os = "macos")]
+pub fn is_callback_scheme(scheme: &str) -> bool {
+    is_scheme(scheme) && !["x-apple", "com.apple"].iter().any(|p| scheme.starts_with(p))
+}
+
+fn is_scheme(scheme: &str) -> bool {
+    // One letter is a Windows drive (`C:\...`). Google's sign-in prefixes have
+    // over 70.
+    (2..=128).contains(&scheme.len())
         && scheme.starts_with(|c: char| c.is_ascii_lowercase())
         && scheme.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'.'))
         && !NOT_APPS.contains(&scheme)
-        && !NOT_APP_PREFIXES.iter().any(|p| scheme.starts_with(p))
 }
 
 /// `raw` as an app link that is safe on a command line: apps are started with
@@ -92,6 +103,11 @@ pub fn open_here(state: &AppState, raw: &str) -> Option<Result<(), String>> {
 /// Opens an app link a linked device sent. Only with a prefix on this
 /// computer's own list, so a linked device can't open just any app.
 pub fn open_from_device(app: &tauri::AppHandle, raw: &str) -> Result<(), String> {
+    // Asked for by an app here that waits for exactly this kind of link.
+    #[cfg(target_os = "macos")]
+    if crate::sign_in::finish(app, raw) {
+        return Ok(());
+    }
     open_here(&app.state::<AppState>(), raw).unwrap_or_else(|| {
         let prefix = app_url(raw).map(|u| format!("{}: ", u.scheme())).unwrap_or_default();
         Err(format!("Add {prefix}to App links in its LinkLane first (Preferences, Devices)."))
@@ -176,6 +192,19 @@ mod tests {
         }
         assert_eq!(parse_prefix("x-github-client").unwrap(), "x-github-client");
         assert_eq!(parse_prefix("com.example.app:/cb").unwrap(), "com.example.app");
+        let google = "com.googleusercontent.apps.123456789012-abcdefghijklmnopqrstuvwxyz012345";
+        assert_eq!(parse_prefix(google).unwrap(), google);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_sign_in_cant_wait_for_the_web_or_the_system() {
+        for scheme in ["slack", "ms-example", "microsoft-example"] {
+            assert!(is_callback_scheme(scheme), "{scheme}");
+        }
+        for scheme in ["", "https", "file", "mailto", "x-apple.systempreferences", "com.apple.example", "a/b", "../x"] {
+            assert!(!is_callback_scheme(scheme), "{scheme}");
+        }
     }
 
     #[test]

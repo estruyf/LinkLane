@@ -99,6 +99,17 @@ export default function PickerWindow() {
     }, 2000);
   }, []);
 
+  // LinkLane can't catch the link this sign-in ends with (macOS).
+  const handleLaunchFailed = useCallback((message: string) => {
+    const link = shownLink.current;
+    setNoUrlMessage(message);
+    setTimeout(() => {
+      if (shownLink.current !== link) return;
+      setNoUrlMessage("");
+      getCurrentWebviewWindow().hide();
+    }, 5000);
+  }, []);
+
   // On a cold start the link that launched LinkLane arrives before this
   // window listens for `url-opened`, so ask for it once on load. A link that
   // arrives by event in the meantime is newer, so it wins.
@@ -115,6 +126,7 @@ export default function PickerWindow() {
   useTauriEvent<string>("url-opened", handleUrlOpened);
   useTauriEvent("no-url-to-restore", handleNoUrl);
   useTauriEvent("invalid-copied-url", handleInvalidCopiedUrl);
+  useTauriEvent<string>("launch-failed", handleLaunchFailed);
   useKeyboardNav({
     apps: visibleApps,
     devices: onlineDevices,
