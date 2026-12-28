@@ -207,7 +207,10 @@ fn take_scheme_for(app: &Path, ours: &str, scheme: &str) -> Result<Option<String
         return Ok(before.map(|app| app.to_string_lossy().into_owned()));
     }
     let other_copy = handled_by(scheme, ours);
-    give_back_scheme_from(ours, scheme, before.as_deref());
+    // Also when the links don't reach LinkLane: macOS keeps the choice, and it
+    // could start to count later.
+    let id = before.as_deref().and_then(bundle_id).unwrap_or_default();
+    set_handler(scheme, &id, || !handled_by(scheme, ours));
     Err(if other_copy {
         "macOS sends these links to another copy of LinkLane. Remove that copy first.".into()
     } else {
@@ -421,7 +424,9 @@ mod tests {
     impl TestApp {
         /// `declares`: whether it has the scheme in its Info.plist.
         fn new(name: &str, scheme: &'static str, declares: bool) -> TestApp {
-            let dir = std::env::temp_dir().join(format!("linklane-test-{name}-{}", std::process::id()));
+            // Next to the test binary: macOS can refuse apps in the temp folder.
+            let exe = std::env::current_exe().unwrap();
+            let dir = exe.with_file_name(format!("linklane-test-{name}-{}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
             let dir = dir.canonicalize().unwrap();
             let app = dir.join("Test.app");
