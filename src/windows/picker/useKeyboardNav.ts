@@ -1,5 +1,4 @@
 import { useEffect, useCallback } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { DeviceView, InstalledApp } from "../../types";
 import { isMac } from "../../platform";
@@ -9,6 +8,7 @@ interface UseKeyboardNavOptions {
   /** Linked devices listed after the browsers. */
   devices: DeviceView[];
   onLaunch: (app: InstalledApp, keys: { shiftKey: boolean; altKey: boolean }) => void;
+  onCopy: () => void;
   onSendToDevice: (device: DeviceView) => void;
   url: string;
   focusedIndex: number;
@@ -20,6 +20,7 @@ export function useKeyboardNav({
   apps,
   devices,
   onLaunch,
+  onCopy,
   onSendToDevice,
   url,
   focusedIndex,
@@ -44,11 +45,7 @@ export function useKeyboardNav({
       // Cmd+C (Ctrl+C on Windows) → copy URL
       if (commandKey && key === "c") {
         e.preventDefault();
-        if (url) {
-          await invoke("copy_url_to_clipboard", { url });
-          const win = getCurrentWebviewWindow();
-          await win.hide();
-        }
+        if (url) onCopy();
         return;
       }
 
@@ -91,7 +88,7 @@ export function useKeyboardNav({
         }
       }
     },
-    [apps, devices, onLaunch, onSendToDevice, url, focusedIndex, setFocusedIndex]
+    [apps, devices, onLaunch, onCopy, onSendToDevice, url, focusedIndex, setFocusedIndex]
   );
 
   // Attach global keydown listener

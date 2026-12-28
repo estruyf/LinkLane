@@ -115,7 +115,13 @@ pub async fn send_to_device(
     ports: Option<Vec<u16>>,
 ) -> Result<(), String> {
     let service = service.inner().clone();
-    service.send_link_with_ports(&id, &url, &ports.unwrap_or_default()).await
+    // Before it is sent: the picker may close meanwhile.
+    #[cfg(target_os = "macos")]
+    crate::sign_in::sending(&url);
+    let sent = service.send_link_with_ports(&id, &url, &ports.unwrap_or_default()).await;
+    #[cfg(target_os = "macos")]
+    crate::sign_in::sent(&url, sent.is_ok());
+    sent
 }
 
 /// Stops a forwarded port (Devices tab).

@@ -9,6 +9,20 @@ use url::Url;
 use crate::{handle_incoming_url, show_picker};
 use crate::state::AppState;
 
+/// "Cancel Sign-in", in the menu only while an app waits for one.
+#[cfg(target_os = "macos")]
+static CANCEL_SIGN_IN: std::sync::OnceLock<(Menu<tauri::Wry>, MenuItem<tauri::Wry>)> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "macos")]
+pub(crate) fn show_cancel_sign_in(show: bool) {
+    let Some((menu, item)) = CANCEL_SIGN_IN.get() else { return };
+    // Fails when it isn't in the menu.
+    menu.remove(item).ok();
+    if show {
+        menu.prepend(item).ok();
+    }
+}
+
 pub fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let quit = MenuItem::with_id(app, "quit", "Quit LinkLane", true, None::<&str>)?;
     let preferences = MenuItem::with_id(app, "preferences", "Preferences...", true, None::<&str>)?;
@@ -23,6 +37,12 @@ pub fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         app,
         &[&restore, &open_from_clipboard, &preferences, &check_updates, &quit],
     )?;
+
+    #[cfg(target_os = "macos")]
+    {
+        let cancel = MenuItem::with_id(app, "cancel-sign-in", "Cancel Sign-in", true, None::<&str>)?;
+        CANCEL_SIGN_IN.set((menu.clone(), cancel)).ok();
+    }
 
     // The tray icon is a black template image: macOS tints it to fit the menu
     // bar, but on the Windows taskbar it would vanish, so Windows gets the
@@ -53,6 +73,8 @@ pub fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 show_preferences(app);
                 app.emit_to("preferences", "check-for-updates", ()).ok();
             }
+            #[cfg(target_os = "macos")]
+            "cancel-sign-in" => crate::sign_in::cancel_all(app),
             "restore" => {
                 restore_picker(app);
             }

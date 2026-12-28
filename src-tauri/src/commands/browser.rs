@@ -1,4 +1,4 @@
-use tauri::State;
+use tauri::{Manager, State};
 
 use crate::apps::known_apps;
 use crate::state::AppState;
@@ -28,7 +28,7 @@ pub fn launch_browser(
     is_background: bool,
 ) -> Result<(), String> {
     if !is_launchable_url(&url) {
-        log::warn!("launch_browser: refusing to open {:?} in {}", url, app_name);
+        log::warn!("launch_browser: refusing to open a link in {}", app_name);
         return Err(format!("Not a URL LinkLane can open: {:?}", url));
     }
 
@@ -43,7 +43,7 @@ pub fn launch_browser(
 
     let final_url = match known_app.and_then(|app| app.convert_url) {
         Some(convert) => convert(&url),
-        None => url,
+        None => url.clone(),
     };
 
     let mut browser_args = Vec::new();
@@ -56,15 +56,22 @@ pub fn launch_browser(
     }
     browser_args.extend(private_arg.map(String::from));
 
+    // Last, as from now on closing the picker no longer cancels a sign-in.
+    #[cfg(target_os = "macos")]
+    crate::sign_in::opened_here(&url)?;
+
     crate::platform::launch(&app_name, &final_url, &browser_args, is_background);
 
     Ok(())
 }
 
 #[tauri::command]
-pub fn copy_url_to_clipboard(app: tauri::AppHandle, url: String) -> bool {
+pub fn copy_url_to_clipboard(app: tauri::AppHandle, url: String) -> Result<(), String> {
     use tauri_plugin_clipboard_manager::ClipboardExt;
-    app.clipboard().write_text(url).is_ok()
+    app.clipboard().write_text(&url).map_err(|e| format!("Couldn't copy it. {e}"))?;
+    #[cfg(target_os = "macos")]
+    crate::sign_in::opened_here(&url)?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -89,7 +96,7 @@ pub fn factory_reset(app: tauri::AppHandle, state: State<'_, AppState>) {
     }
 
     // Linked devices: name and port (links stay).
-    use tauri::{Emitter, Manager};
+    use tauri::Emitter;
     if let Some(devices) = app.try_state::<std::sync::Arc<crate::devices::Service>>() {
         if let Err(e) = devices.reset_preferences() {
             log::warn!("factory reset: {e}");

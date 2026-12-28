@@ -70,13 +70,13 @@ export default function PickerWindow() {
 
   // Hides the picker once the link was handed over, or says why it wasn't.
   const handOver = useCallback(
-    async (how: () => Promise<unknown>, failed: string) => {
+    async (how: () => Promise<unknown>, failed = "") => {
       const link = shownLink.current;
       try {
         await how();
         if (shownLink.current === link) await getCurrentWebviewWindow().hide();
       } catch (err) {
-        if (shownLink.current === link) showMessage(`${failed} ${err}`, 3000, false);
+        if (shownLink.current === link) showMessage(`${failed} ${err}`.trim(), 5000, false);
       }
     },
     [showMessage],
@@ -161,6 +161,7 @@ export default function PickerWindow() {
     apps: visibleApps,
     devices: onlineDevices,
     onLaunch: launch,
+    onCopy: () => handOver(() => invoke("copy_url_to_clipboard", { url })),
     onSendToDevice: sendToDevice,
     // Without its app in the list, Enter would send the link to a device.
     url: findingApp ? "" : url,
@@ -360,7 +361,7 @@ export default function PickerWindow() {
             )}
           </div>
 
-          <UrlBar url={url} />
+          <UrlBar url={url} handOver={handOver} />
         </div>
       )}
     </div>
