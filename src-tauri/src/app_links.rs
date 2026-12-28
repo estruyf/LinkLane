@@ -166,6 +166,9 @@ pub fn add_link_prefix(app: tauri::AppHandle, state: State<'_, AppState>, prefix
         return Err(format!("{scheme}: is already on the list."));
     }
     let before = platform::take_scheme(&scheme)?;
+    // LinkLane already had them, for a sign-in.
+    #[cfg(target_os = "macos")]
+    let before = before.or_else(|| crate::sign_in::taken_from(&scheme));
     settings.link_prefixes.push(LinkPrefix { scheme, app: before });
     save_settings(&settings);
     app.emit("link-prefixes-changed", ()).ok();

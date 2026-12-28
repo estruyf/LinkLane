@@ -52,6 +52,7 @@ for sha1 in $signing; do
     *)
       echo "$profile isn't made for the certificate \"$identity\" ($sha1)." >&2
       echo "Make a new profile with that certificate at developer.apple.com and replace the file." >&2
+      echo "With several certificates of this name, set APPLE_SIGNING_IDENTITY to the SHA-1 of the right one." >&2
       exit 1
       ;;
   esac

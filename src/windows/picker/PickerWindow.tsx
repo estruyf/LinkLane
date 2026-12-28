@@ -74,7 +74,7 @@ export default function PickerWindow() {
         await how();
         if (shownLink.current === link) await getCurrentWebviewWindow().hide();
       } catch (err) {
-        if (shownLink.current === link) showMessage(`${failed} ${err}`, 3000, false);
+        if (shownLink.current === link) showMessage(`${failed} ${err}`, 5000, false);
       }
     },
     [showMessage],
@@ -131,17 +131,6 @@ export default function PickerWindow() {
     showMessage("Clipboard does not contain a valid URL.", 2000, true);
   }, [showMessage]);
 
-  // LinkLane can't catch the link this sign-in ends with (macOS).
-  const handleLaunchFailed = useCallback((message: string) => {
-    const link = shownLink.current;
-    setNoUrlMessage(message);
-    setTimeout(() => {
-      if (shownLink.current !== link) return;
-      setNoUrlMessage("");
-      getCurrentWebviewWindow().hide();
-    }, 5000);
-  }, []);
-
   // On a cold start the link that launched LinkLane arrives before this
   // window listens for `url-opened`, so ask for it once on load. A link that
   // arrives by event in the meantime is newer, so it wins.
@@ -158,11 +147,11 @@ export default function PickerWindow() {
   useTauriEvent<string>("url-opened", handleUrlOpened);
   useTauriEvent("no-url-to-restore", handleNoUrl);
   useTauriEvent("invalid-copied-url", handleInvalidCopiedUrl);
-  useTauriEvent<string>("launch-failed", handleLaunchFailed);
   useKeyboardNav({
     apps: visibleApps,
     devices: onlineDevices,
     onLaunch: launch,
+    onCopy: () => handOver(() => invoke("copy_url_to_clipboard", { url }), "Couldn't copy it."),
     onSendToDevice: sendToDevice,
     // Without its app in the list, Enter would send the link to a device.
     url: findingApp ? "" : url,
@@ -362,7 +351,7 @@ export default function PickerWindow() {
             )}
           </div>
 
-          <UrlBar url={url} />
+          <UrlBar url={url} handOver={handOver} />
         </div>
       )}
     </div>

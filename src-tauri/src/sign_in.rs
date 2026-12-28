@@ -17,7 +17,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, NSObject};
 use objc2::{define_class, msg_send, AnyThread};
 use objc2_foundation::{NSString, NSURL};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 use crate::{app_links, devices, platform};
 use crate::state::AppState;
@@ -38,12 +38,22 @@ struct Waiting<R> {
     /// The user opened the page somewhere. Until then, closing the picker
     /// cancels the sign-in.
     opened: bool,
+    /// Sends of the page to linked devices that are still going on.
+    sending: u32,
     since: Instant,
     request: R,
 }
 
+impl<R> Waiting<R> {
+    fn sent(&mut self, ok: bool) {
+        self.sending = self.sending.saturating_sub(1);
+        // A failed send changes nothing: the page can be open elsewhere.
+        self.opened |= ok;
+    }
+}
+
 struct Request(Retained<AnyObject>);
-// Only used, and dropped, on the main thread.
+// Made on macOS' own queue for sign-ins, then only used on the main thread.
 unsafe impl Send for Request {}
 
 define_class!(
@@ -51,25 +61,21 @@ define_class!(
     #[unsafe(super(NSObject))]
     struct Handler;
 
+    // macOS calls these on a queue of its own. The rest happens on the main
+    // thread, one after the other: a sign-in can't end halfway its start.
     impl Handler {
         #[unsafe(method(beginHandlingWebAuthenticationSessionRequest:))]
         fn begin(&self, request: &AnyObject) {
-            begin(request);
+            let Some(app) = APP.get() else { return };
+            let request = Request(unsafe { Retained::retain(request as *const _ as *mut AnyObject) }.unwrap());
+            app.run_on_main_thread(move || begin(app, request)).ok();
         }
 
         #[unsafe(method(cancelWebAuthenticationSessionRequest:))]
         fn cancel(&self, request: &AnyObject) {
+            let Some(app) = APP.get() else { return };
             let id = id_of(request);
-            log::info!("sign-in: the app stopped waiting");
-            for w in take(|w| w.id == id) {
-                // macOS waits for this, and hands over no other sign-in before.
-                cancel(&w.request);
-                // The picker still asks where to open its page.
-                if let Some(picker) = APP.get().filter(|_| !w.opened).and_then(|app| app.get_webview_window("picker")) {
-                    picker.hide().ok();
-                }
-            }
-            tidy_up();
+            app.run_on_main_thread(move || stopped(app, &id)).ok();
         }
     }
 );
@@ -102,15 +108,27 @@ fn id_of(request: &AnyObject) -> String {
     }
 }
 
-fn begin(request: &AnyObject) {
-    let Some(app) = APP.get() else { return };
+/// The app no longer waits for the sign-in `id`.
+fn stopped(app: &AppHandle, id: &str) {
+    log::info!("sign-in: the app stopped waiting");
+    for w in take(|w| w.id == id) {
+        // macOS waits for this, and hands over no other sign-in before.
+        cancel(&w.request);
+        // The picker still asks where to open its page.
+        if let Some(picker) = app.get_webview_window("picker").filter(|_| !w.opened) {
+            picker.hide().ok();
+        }
+    }
+    tidy_up();
+}
+
+fn begin(app: &'static AppHandle, request: Request) {
     let (url, scheme) = unsafe {
-        let url: Retained<NSURL> = msg_send![request, URL];
-        let scheme: Option<Retained<NSString>> = msg_send![request, callbackURLScheme];
+        let url: Retained<NSURL> = msg_send![&request.0, URL];
+        let scheme: Option<Retained<NSString>> = msg_send![&request.0, callbackURLScheme];
         (url.absoluteString(), scheme.map(|s| s.to_string().to_ascii_lowercase()))
     };
-    let id = id_of(request);
-    let request = Request(unsafe { Retained::retain(request as *const _ as *mut AnyObject) }.unwrap());
+    let id = id_of(&request.0);
     let (Some(url), Some(scheme)) = (url, scheme.filter(|s| app_links::is_callback_scheme(s))) else {
         log::warn!("sign-in: refused, LinkLane can't catch the link it ends with");
         cancel(&request);
@@ -121,27 +139,31 @@ fn begin(request: &AnyObject) {
     let url = url.to_string();
     let first = {
         let mut waiting = WAITING.lock().unwrap();
-        waiting.push(Waiting { id, url: url.clone(), scheme, opened: false, since: Instant::now(), request });
+        waiting.push(Waiting { id, url: url.clone(), scheme, opened: false, sending: 0, since: Instant::now(), request });
         waiting.len() == 1
     };
     crate::tray::show_cancel_sign_in(true);
     crate::handle_incoming_url(app, &url);
     if first {
-        std::thread::spawn(|| watch(app));
+        std::thread::spawn(move || watch(app));
     }
 }
 
 /// Cancels the sign-ins nobody finishes, until none is left.
-fn watch(app: &AppHandle) {
+fn watch(app: &'static AppHandle) {
     loop {
         std::thread::sleep(Duration::from_millis(500));
-        // What the picker shows, asked before locking: the main thread answers.
-        let shown = app
-            .get_webview_window("picker")
-            .is_some_and(|w| w.is_visible().unwrap_or(true))
-            .then(|| app.state::<AppState>().current_url.lock().unwrap().clone());
-        let now = Instant::now();
-        cancel_where(app, move |w| is_over(w, shown.as_deref(), now));
+        // What the picker shows is asked there too: before, it could be old by
+        // the time a new sign-in is looked at.
+        app.run_on_main_thread(move || {
+            let shown = app
+                .get_webview_window("picker")
+                .is_some_and(|w| w.is_visible().unwrap_or(true))
+                .then(|| app.state::<AppState>().current_url.lock().unwrap().clone());
+            let now = Instant::now();
+            cancel_where(app, move |w| is_over(w, shown.as_deref(), now));
+        })
+        .ok();
         // `begin` starts a new watch once the list was empty.
         if WAITING.lock().unwrap().is_empty() {
             return;
@@ -152,13 +174,13 @@ fn watch(app: &AppHandle) {
 /// Whether nobody will finish this sign-in: the picker closed or shows another
 /// link (`shown`) before the page was opened, or it took too long.
 fn is_over<R>(w: &Waiting<R>, shown: Option<&str>, now: Instant) -> bool {
-    (!w.opened && shown != Some(w.url.as_str())) || now.duration_since(w.since) > TIME_LIMIT
+    (!w.opened && w.sending == 0 && shown != Some(w.url.as_str())) || now.duration_since(w.since) > TIME_LIMIT
 }
 
 /// The user opens `url` in a browser on this Mac. When it is a sign-in page,
 /// LinkLane takes the links it ends with from their app until the sign-in is
 /// over: the browser would open the app with it, which waits for it here.
-pub fn opened_here(app: &AppHandle, url: &str) -> Result<(), String> {
+pub fn opened_here(url: &str) -> Result<(), String> {
     let Some(scheme) = WAITING.lock().unwrap().iter().rev().find(|w| w.url == url).map(|w| w.scheme.clone()) else {
         return Ok(());
     };
@@ -171,19 +193,24 @@ pub fn opened_here(app: &AppHandle, url: &str) -> Result<(), String> {
         });
         if let Err(e) = taken {
             log::warn!("sign-in: couldn't take {scheme}: links: {e}");
-            app.emit("launch-failed", format!("Can't do this sign-in. {e}")).ok();
-            return Err(e);
+            return Err(format!("LinkLane couldn't give the sign-in back to the app. {e}"));
         }
     }
-    set_opened(url, true);
+    each(url, |w| w.opened = true);
     Ok(())
 }
 
-/// The user sends `url` to a linked device, or that failed.
-pub fn set_opened(url: &str, opened: bool) {
-    for w in WAITING.lock().unwrap().iter_mut().filter(|w| w.url == url) {
-        w.opened = opened;
-    }
+/// The user sends `url` to a linked device. Call `sent` after.
+pub fn sending(url: &str) {
+    each(url, |w| w.sending += 1);
+}
+
+pub fn sent(url: &str, ok: bool) {
+    each(url, |w| w.sent(ok));
+}
+
+fn each(url: &str, change: impl Fn(&mut Waiting<Request>)) {
+    WAITING.lock().unwrap().iter_mut().filter(|w| w.url == url).for_each(change);
 }
 
 /// Gives `raw` to the app that waits for it. False when none does.
@@ -215,7 +242,7 @@ pub fn finish(app: &AppHandle, raw: &str) -> bool {
 /// scheme.
 fn waiting_for<R>(waiting: &[Waiting<R>], raw: &str) -> Option<usize> {
     let url = url::Url::parse(raw).ok()?;
-    waiting.iter().rposition(|w| w.opened && w.scheme == url.scheme())
+    waiting.iter().rposition(|w| (w.opened || w.sending > 0) && w.scheme == url.scheme())
 }
 
 /// Cancels every sign-in: the user asked to, or LinkLane quits.
@@ -271,10 +298,14 @@ fn give_back_links(app: &AppHandle) {
             continue;
         }
         // Put on the user's list meanwhile: LinkLane keeps them.
-        if !app.state::<AppState>().settings.lock().unwrap().link_prefixes.iter().any(|p| p.scheme == scheme) {
+        let listed = app.state::<AppState>().settings.lock().unwrap().link_prefixes.iter().any(|p| p.scheme == scheme);
+        if !listed {
             platform::give_back_scheme(&scheme, before.as_deref());
         }
-        std::fs::remove_file(dir.join(&scheme)).ok();
+        // Otherwise tried again after the next sign-in, or at the next start.
+        if listed || !platform::scheme_is_ours(&scheme) {
+            std::fs::remove_file(dir.join(&scheme)).ok();
+        }
     }
 }
 
@@ -282,6 +313,11 @@ fn give_back_links(app: &AppHandle) {
 /// (empty: none), so it is given back after a crash too.
 fn taken_dir() -> PathBuf {
     devices::default_dir().join("sign-in-links")
+}
+
+/// The app that had the links LinkLane took for a sign-in that is still open.
+pub fn taken_from(scheme: &str) -> Option<String> {
+    remembered(&taken_dir()).into_iter().find(|(s, _)| s == scheme)?.1
 }
 
 fn remember(dir: &Path, scheme: &str, before: Option<&str>) -> std::io::Result<()> {
@@ -306,7 +342,7 @@ mod tests {
     use super::*;
 
     fn waiting(url: &str, scheme: &str, opened: bool) -> Waiting<()> {
-        Waiting { id: url.into(), url: url.into(), scheme: scheme.into(), opened, since: Instant::now(), request: () }
+        Waiting { id: url.into(), url: url.into(), scheme: scheme.into(), opened, sending: 0, since: Instant::now(), request: () }
     }
 
     #[test]
@@ -334,6 +370,17 @@ mod tests {
 
         let opened = waiting("https://a/", "one", true);
         assert!(!is_over(&opened, None, now));
+
+        let mut sending = waiting("https://a/", "one", false);
+        sending.sending = 1;
+        assert!(!is_over(&sending, None, now), "on its way to a device");
+        assert_eq!(waiting_for(std::slice::from_ref(&sending), "one://cb"), Some(0), "its answer can be late");
+        sending.sent(false);
+        assert!(is_over(&sending, None, now), "that failed");
+        // Opened in a browser here while the send still failed.
+        (sending.sending, sending.opened) = (1, true);
+        sending.sent(false);
+        assert!(!is_over(&sending, None, now));
         assert!(is_over(&opened, None, opened.since + TIME_LIMIT + Duration::from_secs(1)));
     }
 

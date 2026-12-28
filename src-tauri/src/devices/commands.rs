@@ -117,12 +117,10 @@ pub async fn send_to_device(
     let service = service.inner().clone();
     // Before it is sent: the picker may close meanwhile.
     #[cfg(target_os = "macos")]
-    crate::sign_in::set_opened(&url, true);
+    crate::sign_in::sending(&url);
     let sent = service.send_link_with_ports(&id, &url, &ports.unwrap_or_default()).await;
     #[cfg(target_os = "macos")]
-    if sent.is_err() {
-        crate::sign_in::set_opened(&url, false);
-    }
+    crate::sign_in::sent(&url, sent.is_ok());
     sent
 }
 

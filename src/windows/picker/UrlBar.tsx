@@ -1,23 +1,22 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 
 interface Props {
   url: string;
+  /** Hides the picker after `how`, or shows why it failed. */
+  handOver: (how: () => Promise<unknown>, failed: string) => Promise<void>;
 }
 
-export default function UrlBar({ url }: Props) {
+export default function UrlBar({ url, handOver }: Props) {
   const [copied, setCopied] = useState(false);
 
-  const handleCopy = async () => {
-    if (!url) return;
-    await invoke("copy_url_to_clipboard", { url });
-    setCopied(true);
-    setTimeout(() => {
+  const handleCopy = () =>
+    handOver(async () => {
+      await invoke("copy_url_to_clipboard", { url });
+      setCopied(true);
+      await new Promise((resolve) => setTimeout(resolve, 800));
       setCopied(false);
-      getCurrentWebviewWindow().hide();
-    }, 800);
-  };
+    }, "Couldn't copy it.");
 
   if (!url) return null;
 
