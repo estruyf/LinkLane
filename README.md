@@ -164,7 +164,7 @@ export APPLE_SIGNING_IDENTITY="Developer ID Application: <name>"
 npm run tauri build -- --config "$(src-tauri/macos/sign-in-build.sh)"
 ```
 
-A new signing certificate needs a new profile, or the release stops with an error. The current certificate expires on February 1, 2027. Make the profile at developer.apple.com: type Developer ID, App ID `com.eliostruyf.linklane`, with the new certificate. Then replace the file.
+A new signing certificate needs a new profile, or the release stops with an error. The current certificate expires on January 27, 2028. Make the profile at developer.apple.com: type Developer ID, App ID `com.eliostruyf.linklane`, with the new certificate. Then replace the file.
 
 ## Setting as Default Browser
 
