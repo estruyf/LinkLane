@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useDevices } from "../../hooks/useDevices";
 import { isMac } from "../../platform";
 import type { DeviceView } from "../../types";
+import AppLinksSection from "./AppLinksSection";
 
 /** A code this computer shows because another one asked to link. */
 export interface LinkCode {
@@ -326,6 +327,8 @@ export default function DevicesTab({ incomingCode, visible }: { incomingCode: Li
           </ul>
         </div>
       )}
+
+      <AppLinksSection visible={visible} />
 
       {/* Nearby */}
       <div className="py-4">

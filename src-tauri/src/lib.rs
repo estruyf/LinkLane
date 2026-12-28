@@ -1,3 +1,4 @@
+mod app_links;
 mod apps;
 mod commands;
 mod devices;
@@ -73,6 +74,11 @@ pub fn run() {
             set_profile_shown,
             launch_browser,
             get_current_url,
+            app_links::get_link_app,
+            app_links::open_app_link,
+            app_links::get_link_prefixes,
+            app_links::add_link_prefix,
+            app_links::remove_link_prefix,
             copy_url_to_clipboard,
             is_default_browser,
             set_as_default_browser,
@@ -161,6 +167,7 @@ pub fn run() {
             let handle2 = app.handle().clone();
             std::thread::spawn(move || {
                 let state = handle2.state::<AppState>();
+                app_links::take_listed(&state);
                 let changed = rescan_apps_initial(&state);
                 if changed {
                     handle2.emit("apps-updated", ()).ok();

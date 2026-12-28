@@ -24,6 +24,10 @@ impl Hooks for AppHooks {
         crate::handle_incoming_url(&self.0, url);
     }
 
+    fn open_app_link(&self, url: &str) -> Result<(), String> {
+        crate::app_links::open_from_device(&self.0, url)
+    }
+
     fn show_code(&self, from: &str, code: &str) {
         // No focus change: the code shows in the Devices tab, which is open
         // (linking is only allowed from there).

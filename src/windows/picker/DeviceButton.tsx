@@ -7,7 +7,7 @@ interface Props {
   sending: boolean;
   onSend: (device: DeviceView) => void;
   /** "Send with port…": for a login whose callback isn't in the link. */
-  onAskPorts: (device: DeviceView) => void;
+  onAskPorts?: (device: DeviceView) => void;
 }
 
 /** A linked device in the picker: sends the link to its LinkLane. */
@@ -37,7 +37,7 @@ const DeviceButton = forwardRef<HTMLButtonElement, Props>(
           </span>
           <span className={`shrink-0 text-xs ${muted}`}>{sending ? "Sending…" : "→"}</span>
         </button>
-        <button
+        {onAskPorts && <button
           onClick={() => onAskPorts(device)}
           className={`mr-2 shrink-0 rounded-md px-1.5 py-0.5 text-xs ${muted} opacity-0 hover:bg-black/10 focus:opacity-100 group-hover:opacity-100 dark:hover:bg-white/10 ${
             focused ? "opacity-100" : ""
@@ -48,7 +48,7 @@ const DeviceButton = forwardRef<HTMLButtonElement, Props>(
           aria-label={`Send to ${device.name} with a port forwarded`}
         >
           :port
-        </button>
+        </button>}
       </div>
     );
   }

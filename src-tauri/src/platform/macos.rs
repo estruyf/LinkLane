@@ -1,4 +1,11 @@
+use std::ffi::c_void;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::ptr::NonNull;
+
+use objc2_core_foundation::{CFArray, CFBundle, CFRetained, CFString, CFURL};
+
+const BUNDLE_ID: &str = "com.eliostruyf.linklane";
 
 /// Names of the apps in /Applications and ~/Applications, without `.app`.
 pub fn installed_app_names() -> Vec<String> {
@@ -76,7 +83,11 @@ pub fn app_icon_png(app_name: &str) -> Option<Vec<u8>> {
     } else {
         return None;
     };
+    scheme_app_icon(&path)
+}
 
+/// The icon of the app at `path` as a 64x64 PNG.
+pub fn scheme_app_icon(path: &str) -> Option<Vec<u8>> {
     // Use sips to extract icon as PNG via the app's icon file
     let icon_path = format!("{}/Contents/Resources", path);
     let plist_output = Command::new("defaults")
@@ -104,7 +115,7 @@ pub fn app_icon_png(app_name: &str) -> Option<Vec<u8>> {
         return None;
     }
 
-    let tmp_png = format!("/tmp/linklane_icon_{}.png", app_name.replace(' ', "_"));
+    let tmp_png = format!("/tmp/linklane_icon_{}.png", scheme_app_name(path).replace(' ', "_"));
 
     let sips_result = Command::new("sips")
         .args(["-s", "format", "png", "-z", "64", "64", &icon_file, "--out", &tmp_png])
@@ -177,6 +188,138 @@ pub fn profile_source(app_name: &str) -> Option<crate::profiles::Source> {
     Some(crate::profiles::Source { family, dir: dirs::data_dir()?.join(dir) })
 }
 
+/// Makes `scheme:` links open LinkLane. Returns the app that had them (its
+/// path). macOS doesn't ask the user, and the scheme needn't be in LinkLane's
+/// Info.plist.
+pub fn take_scheme(scheme: &str) -> Result<Option<String>, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    // LinkLane.app/Contents/MacOS/linklane
+    take_scheme_for(exe.ancestors().nth(3).unwrap_or(&exe), BUNDLE_ID, scheme)
+}
+
+fn take_scheme_for(app: &Path, ours: &str, scheme: &str) -> Result<Option<String>, String> {
+    if bundle_id(app).as_deref() != Some(ours) {
+        return Err("LinkLane can only catch app links as an installed app.".into());
+    }
+    let before = default_app(scheme).filter(|app| bundle_id(app).as_deref() != Some(ours));
+    let real = |path: &Path| path.canonicalize().ok();
+    if set_handler(scheme, ours, || default_app(scheme).is_some_and(|now| real(&now) == real(app))) {
+        return Ok(before.map(|app| app.to_string_lossy().into_owned()));
+    }
+    let other_copy = handled_by(scheme, ours);
+    // Also when the links don't reach LinkLane: macOS keeps the choice, and it
+    // could start to count later.
+    let id = before.as_deref().and_then(bundle_id).unwrap_or_default();
+    set_handler(scheme, &id, || !handled_by(scheme, ours));
+    Err(if other_copy {
+        "macOS sends these links to another copy of LinkLane. Remove that copy first.".into()
+    } else {
+        "macOS keeps sending these links to their app.".into()
+    })
+}
+
+/// Takes back `take_scheme`: `app` opens these links again.
+pub fn give_back_scheme(scheme: &str, app: Option<&str>) {
+    give_back_scheme_from(BUNDLE_ID, scheme, app.map(Path::new));
+}
+
+fn give_back_scheme_from(ours: &str, scheme: &str, app: Option<&Path>) {
+    // Otherwise the app, or the user, already took them back: that stays.
+    if !handled_by(scheme, ours) {
+        return;
+    }
+    // Without the app that had them, macOS picks one that declares them.
+    let before = app.and_then(bundle_id).unwrap_or_default();
+    if !set_handler(scheme, &before, || !handled_by(scheme, ours)) {
+        log::warn!("couldn't give {scheme}: links back");
+    }
+}
+
+/// Whether macOS sends `scheme:` links to LinkLane.
+pub fn scheme_is_ours(scheme: &str) -> bool {
+    handled_by(scheme, BUNDLE_ID)
+}
+
+/// The path of the app here that opens `scheme:` links: `before` (from
+/// `take_scheme`), or another one that can.
+pub fn scheme_app(scheme: &str, before: Option<&str>) -> Option<String> {
+    scheme_app_besides(BUNDLE_ID, scheme, before)
+}
+
+fn scheme_app_besides(ours: &str, scheme: &str, before: Option<&str>) -> Option<String> {
+    if let Some(path) = before.filter(|path| Path::new(path).exists()) {
+        return Some(path.to_string());
+    }
+    let app = apps_for(scheme).into_iter().find(|app| bundle_id(app).as_deref() != Some(ours))?;
+    Some(app.to_string_lossy().into_owned())
+}
+
+fn handled_by(scheme: &str, id: &str) -> bool {
+    default_app(scheme).and_then(|app| bundle_id(&app)).as_deref() == Some(id)
+}
+
+fn bundle_id(app: &Path) -> Option<String> {
+    let bundle = CFBundle::new(None, Some(&*CFURL::from_directory_path(app)?))?;
+    Some(bundle.identifier()?.to_string())
+}
+
+// Launch Services, for which there is no crate in the lock file.
+#[link(name = "CoreServices", kind = "framework")]
+extern "C" {
+    fn LSCopyDefaultApplicationURLForURL(url: &CFURL, roles: u32, error: *mut c_void) -> Option<NonNull<CFURL>>;
+    fn LSCopyApplicationURLsForURL(url: &CFURL, roles: u32) -> Option<NonNull<CFArray<CFURL>>>;
+    fn LSSetDefaultHandlerForURLScheme(scheme: &CFString, bundle_id: &CFString) -> i32;
+}
+const ALL_ROLES: u32 = u32::MAX;
+
+/// The app macOS opens `scheme:` links with.
+fn default_app(scheme: &str) -> Option<PathBuf> {
+    let url = CFURL::from_string(None, &CFString::from_str(&format!("{scheme}://x")), None)?;
+    // "Copy" functions hand over a reference, which `from_raw` takes.
+    let app = unsafe { CFRetained::from_raw(LSCopyDefaultApplicationURLForURL(&url, ALL_ROLES, std::ptr::null_mut())?) };
+    app.to_file_path()
+}
+
+/// Every app that can open `scheme:` links.
+fn apps_for(scheme: &str) -> Vec<PathBuf> {
+    let Some(url) = CFURL::from_string(None, &CFString::from_str(&format!("{scheme}://x")), None) else {
+        return Vec::new();
+    };
+    let Some(apps) = (unsafe { LSCopyApplicationURLsForURL(&url, ALL_ROLES) }) else {
+        return Vec::new();
+    };
+    unsafe { CFRetained::from_raw(apps) }.iter().filter_map(|app| app.to_file_path()).collect()
+}
+
+/// Makes the app with bundle id `id` open `scheme:` links. An empty one clears
+/// the choice, which leaves an app that declares the scheme, or none. Returns
+/// whether `done` says it worked: now and then (about 1 in 150) macOS reports
+/// success and changes nothing, so it is tried again.
+///
+/// Deprecated, but NSWorkspace's replacement can't clear.
+fn set_handler(scheme: &str, id: &str, done: impl Fn() -> bool) -> bool {
+    let (scheme, id) = (CFString::from_str(scheme), CFString::from_str(id));
+    (0..10).any(|attempt| {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        unsafe { LSSetDefaultHandlerForURLScheme(&scheme, &id) };
+        done()
+    })
+}
+
+pub fn scheme_app_name(path: &str) -> String {
+    std::path::Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or(path).to_string()
+}
+
+/// Opens `url` in the app at `path`.
+pub fn open_with(path: &str, url: &str) -> Result<(), String> {
+    match Command::new("open").args(["-a", path, url]).status() {
+        Ok(status) if status.success() => Ok(()),
+        _ => Err("macOS couldn't open the app.".into()),
+    }
+}
+
 pub fn is_default_browser() -> bool {
     log::debug!("is_default_browser: checking default HTTP handler via swift");
 
@@ -225,7 +368,7 @@ LSSetDefaultHandlerForURLScheme("https" as CFString, "com.eliostruyf.linklane" a
 
 #[cfg(test)]
 mod tests {
-    use super::open_args;
+    use super::*;
 
     #[test]
     fn profile_flags_go_to_the_browser() {
@@ -258,5 +401,131 @@ mod tests {
                 "https://example.com"
             ]
         );
+    }
+
+    /// A small app that writes the link it gets to `link.txt`. The scheme's
+    /// name is fixed: macOS keeps an empty entry for every one it was ever
+    /// told about.
+    struct TestApp {
+        dir: PathBuf,
+        app: PathBuf,
+        id: String,
+        scheme: &'static str,
+    }
+
+    const LSREGISTER: &str =
+        "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+
+    fn run(program: &str, args: &[&str]) {
+        let out = Command::new(program).args(args).output().unwrap();
+        assert!(out.status.success(), "{program} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    impl TestApp {
+        /// `declares`: whether it has the scheme in its Info.plist.
+        fn new(name: &str, scheme: &'static str, declares: bool) -> TestApp {
+            // Next to the test binary: macOS can refuse apps in the temp folder.
+            let exe = std::env::current_exe().unwrap();
+            let dir = exe.with_file_name(format!("linklane-test-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let dir = dir.canonicalize().unwrap();
+            let app = dir.join("Test.app");
+            let id = format!("com.example.linklane-test.{name}");
+            let script = format!(
+                "on open location link\ndo shell script \"printf %s \" & quoted form of link & \" > '{}'\"\nend open location",
+                dir.join("link.txt").display()
+            );
+            let (path, plist) = (app.to_str().unwrap(), app.join("Contents/Info.plist"));
+            run("osacompile", &["-o", path, "-e", &script]);
+            let set = |key: &str, kind: &str, value: &str| {
+                run("plutil", &["-replace", key, kind, value, plist.to_str().unwrap()])
+            };
+            set("CFBundleIdentifier", "-string", &id);
+            set("LSUIElement", "-bool", "true");
+            if declares {
+                let types = format!(r#"[{{"CFBundleURLName":"test","CFBundleURLSchemes":["{scheme}"]}}]"#);
+                set("CFBundleURLTypes", "-json", &types);
+            }
+            run("codesign", &["--force", "--sign", "-", path]);
+            run(LSREGISTER, &["-f", path]);
+            TestApp { dir, app, id, scheme }
+        }
+        fn path(&self) -> &str {
+            self.app.to_str().unwrap()
+        }
+        fn take(&self) -> Result<Option<String>, String> {
+            take_scheme_for(&self.app, &self.id, self.scheme)
+        }
+        fn give_back(&self, app: Option<&str>) {
+            give_back_scheme_from(&self.id, self.scheme, app.map(Path::new));
+        }
+        fn has_links(&self) -> bool {
+            handled_by(self.scheme, &self.id)
+        }
+        fn waits_for(&self, link: &str) {
+            let mut got = String::new();
+            for _ in 0..200 {
+                got = std::fs::read_to_string(self.dir.join("link.txt")).unwrap_or_default();
+                if got == link {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            assert_eq!(got, link);
+        }
+    }
+
+    impl Drop for TestApp {
+        fn drop(&mut self) {
+            self.give_back(None);
+            Command::new(LSREGISTER).arg("-u").arg(&self.app).output().ok();
+            std::fs::remove_dir_all(&self.dir).ok();
+        }
+    }
+
+    /// The whole way through macOS: a link opened by another program reaches
+    /// the app that took it, though that doesn't declare the scheme.
+    #[test]
+    fn takes_links_no_app_opens() {
+        let linklane = TestApp::new("free", "linklane-test-free", false);
+        assert!(default_app(linklane.scheme).is_none());
+        assert_eq!(linklane.take().unwrap(), None);
+        assert!(linklane.has_links());
+        assert!(scheme_app_besides(&linklane.id, linklane.scheme, None).is_none());
+        let link = "linklane-test-free://callback/cb?code=1";
+        run("open", &[link]);
+        linklane.waits_for(link);
+        linklane.give_back(None);
+        assert!(default_app(linklane.scheme).is_none(), "nothing is left");
+    }
+
+    #[test]
+    fn takes_an_apps_links_and_gives_them_back() {
+        let scheme = "linklane-test-owned";
+        let app = TestApp::new("owner", scheme, true);
+        let linklane = TestApp::new("taker", scheme, false);
+        assert_eq!(linklane.take().unwrap().as_deref(), Some(app.path()));
+        assert!(linklane.has_links());
+        // Also found when it isn't known, or gone.
+        for before in [Some(app.path()), None, Some("/no/such.app")] {
+            assert_eq!(scheme_app_besides(&linklane.id, scheme, before).as_deref(), Some(app.path()));
+        }
+        // Opened in the app, while LinkLane has its links.
+        let link = "linklane-test-owned://callback/cb?code=1";
+        open_with(app.path(), link).unwrap();
+        app.waits_for(link);
+        linklane.give_back(Some(app.path()));
+        assert!(app.has_links());
+        // The app took them back itself: that stays.
+        linklane.take().unwrap();
+        assert!(set_handler(scheme, &app.id, || app.has_links()));
+        linklane.give_back(None);
+        assert!(app.has_links());
+    }
+
+    #[test]
+    fn takes_nothing_when_not_run_as_an_app() {
+        assert!(take_scheme_for(Path::new("/usr/bin"), BUNDLE_ID, "linklane-test-noapp").is_err());
+        assert!(default_app("linklane-test-noapp").is_none());
     }
 }

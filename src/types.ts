@@ -22,6 +22,16 @@ export interface InstalledApp {
   is_hidden: boolean;
 }
 
+/** An app link prefix LinkLane catches. */
+export interface LinkPrefix {
+  /** `slack` for `slack://…` links. */
+  scheme: string;
+  /** The app on this computer that opens these links, if any. */
+  app_name: string | null;
+  /** The system sends these links to LinkLane. */
+  active: boolean;
+}
+
 /** Another computer running LinkLane. */
 export interface DeviceView {
   id: string;

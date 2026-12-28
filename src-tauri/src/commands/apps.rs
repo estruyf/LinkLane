@@ -29,11 +29,13 @@ pub fn get_installed_browsers() -> Vec<String> {
 }
 
 pub(crate) fn get_icon_base64(app_name: &str) -> Option<String> {
-    let png_data = crate::platform::app_icon_png(app_name)?;
+    crate::platform::app_icon_png(app_name).map(|png| png_data_url(&png))
+}
 
+pub(crate) fn png_data_url(png: &[u8]) -> String {
     use base64::Engine;
-    let b64 = base64::engine::general_purpose::STANDARD.encode(&png_data);
-    Some(format!("data:image/png;base64,{}", b64))
+    let b64 = base64::engine::general_purpose::STANDARD.encode(png);
+    format!("data:image/png;base64,{}", b64)
 }
 
 pub(crate) fn cache_missing_icons(state: &AppState, app_names: &[String]) -> bool {

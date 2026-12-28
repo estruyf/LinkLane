@@ -1,35 +1,19 @@
 import { forwardRef } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { InstalledApp } from "../../types";
 import { appLabel } from "../../apps";
 
 interface Props {
   app: InstalledApp;
-  url: string;
-  index: number;
+  onLaunch: (app: InstalledApp, keys: { shiftKey: boolean; altKey: boolean }) => void;
   focused: boolean;
 }
 
 const AppButton = forwardRef<HTMLButtonElement, Props>(
-  function AppButton({ app, url, focused }, ref) {
-    const handleClick = async (e: React.MouseEvent) => {
-      if (!url) return;
-      await invoke("launch_browser", {
-        appName: app.name,
-        profile: app.profile,
-        url,
-        isPrivate: e.shiftKey,
-        isBackground: e.altKey,
-      });
-      const win = getCurrentWebviewWindow();
-      await win.hide();
-    };
-
+  function AppButton({ app, onLaunch, focused }, ref) {
     return (
       <button
         ref={ref}
-        onClick={handleClick}
+        onClick={(e) => onLaunch(app, e)}
         className={`flex h-11 w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm focus:outline-none ${
           focused
             ? "bg-blue-500 text-white dark:bg-blue-700"

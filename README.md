@@ -38,7 +38,13 @@ How it works:
 - Computers find each other with mDNS (Bonjour) on local-network adapters only, not over VPN tunnels. They listen on port 47821 by default; you can pick another one in the Devices tab (useful for a firewall rule).
 - A computer only takes connections on its local-network addresses, from private network addresses: the same network, or another one routed to it (such as a second VLAN at home). Connections from a VPN tunnel's network, from Tailscale-style 100.64.x.x addresses and from the internet are refused.
 - Linked computers talk over TLS 1.3 with their own certificates and only accept each other's. The code is checked with SPAKE2, so it never goes over the network. After 3 failed tries (a wrong code, or a request given up), Allow linking turns off until you turn it on again. Cancel on a request turns it off too.
-- Only `http` and `https` links are sent, up to 63 KB.
+- Only `http` and `https` links are sent, up to 63 KB, and [app links](#app-links) you listed.
+
+If a computer doesn't show up:
+
+- **Windows:** let LinkLane through Windows Firewall for the network type you're on (Windows Security › Firewall & network protection › Allow an app through firewall). A Public network works too.
+- **macOS:** allow LinkLane in System Settings › Privacy & Security › Local Network.
+- **VPN:** allow local network access in the VPN app (for NordVPN: "Allow LAN discovery").
 
 ### Links to localhost
 
@@ -55,11 +61,24 @@ How it works:
 - If the port is in use on the other computer, the link isn't opened there and you see why.
 - `https://localhost` works too, but the other computer's browser has to trust the dev certificate.
 
-If a computer doesn't show up:
+### App links
 
-- **Windows:** let LinkLane through Windows Firewall for the network type you're on (Windows Security › Firewall & network protection › Allow an app through firewall). A Public network works too.
-- **macOS:** allow LinkLane in System Settings › Privacy & Security › Local Network.
-- **VPN:** allow local network access in the VPN app (for NordVPN: "Allow LAN discovery").
+Some links open an app instead of a page, such as `slack://…`. Apps often sign in that way: the browser opens a page, and at the end that page opens the app. Do that sign-in on another computer, and the wrong computer's app opens.
+
+List the start of such links in **Preferences → Devices → App links** (`slack://`), and LinkLane catches them. The picker then asks where to open one: in the app on this computer, or on a linked computer, in the app there.
+
+1. On both computers, add the prefix. If you don't know it, look at what the browser asks to open at the end of the sign-in, or at the link behind the page's "Open the app" button.
+2. Send the sign-in page to the other computer and sign in there.
+3. The browser asks to open LinkLane: allow it, and pick the computer with the app.
+
+Good to know:
+
+- A linked computer can only open links here with a prefix on this computer's own list. Links to the web, files, mail and the system itself (such as everything that starts with `ms-`) can't be listed.
+- **Windows** sends these links to LinkLane at once, except for apps from the Microsoft Store. There it asks which app to use: choose LinkLane, and Always. Or choose it in Settings › Apps › Default apps › LinkLane.
+- **macOS** sends these links to LinkLane at once, without asking. Keep only one copy of LinkLane on the Mac: macOS can send the links to another copy. Some apps take their links back when they start. LinkLane takes them again when it starts, or remove the prefix and add it again.
+- Some Mac apps sign in through a macOS sign-in window (“App” Wants to Use “website” to Sign In) instead of a normal link. LinkLane doesn't see those, so such a sign-in can't be done on another computer.
+- If you install a Store app after you added its prefix, choose that app for the links in Settings › Apps › Default apps, then remove the prefix and add it again, so LinkLane knows the app.
+- **Remove** gives the links back to the app. If you chose LinkLane for them on Windows, choose the app again in Settings first.
 
 ## Keyboard Shortcuts
 
@@ -133,11 +152,11 @@ Open **Preferences → General** and click the button to set LinkLane as your de
 
 ## Configuration
 
-Settings are stored at `~/Library/Application Support/com.eliostruyf.linklane/settings.json` and include browser order, visibility, hotkey assignments, and picker window height.
+Settings are stored at `~/Library/Application Support/com.eliostruyf.linklane/settings.json` and include browser order, visibility, hotkey assignments, app links, and picker window height.
 
 Linked devices keep their key, certificate and links (`devices.json`, `device-cert.der`, `device-key.der`) in the same folder on macOS, and in `%LOCALAPPDATA%\com.eliostruyf.linklane` on Windows. They belong to that computer: copied to another one, they are set aside and the new computer gets its own identity.
 
-Use **Factory Reset** in preferences to restore all defaults. It also resets this computer's device name and port; linked devices stay linked.
+Use **Factory Reset** in preferences to restore all defaults. It also gives the app links back to their apps and resets this computer's device name and port; linked devices stay linked.
 
 ## Built With
 

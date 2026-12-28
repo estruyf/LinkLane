@@ -9,12 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **App links.** List the start of links that open an app (`slack://`) in
+  Preferences › Devices, and the picker asks where to open them: in the app
+  on this computer, or on a linked computer. So you can sign in on one
+  computer to an app on another.
 - **Copy the link code.** When another computer asks to link, a Copy button
   next to the code in Preferences › Devices, for pasting it on the other
   computer through a shared clipboard or a remote session.
 
 ### Fixed
 
+- LinkLane could freeze when the device list was shown just as a device with
+  a forwarded port was unlinked.
 - **Settings no longer get lost when the file can't be read.** The defaults
   were saved over it, losing the order, hotkeys and hidden browsers. LinkLane
   now writes the file in one step (a temporary file renamed over it) and keeps

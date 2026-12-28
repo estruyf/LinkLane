@@ -79,6 +79,9 @@ const MAX_PEER_TEXT_BYTES: usize = 300;
 pub trait Hooks: Send + Sync + 'static {
     /// A linked device sent a link.
     fn open_link(&self, url: &str);
+    /// A linked device sent an app link: opens it in its app, if the user
+    /// lists its prefix here.
+    fn open_app_link(&self, url: &str) -> Result<(), String>;
     /// Another device wants to link: show this code (in the Devices tab,
     /// which is open, as linking is only allowed from there).
     fn show_code(&self, from: &str, code: &str);
@@ -770,6 +773,8 @@ impl Service {
         // Before `peers` is locked: it may ask the system.
         let name = self.name();
         let store = self.store.lock().unwrap().clone();
+        // Also before: it looks up names in `peers`.
+        let forwards = self.forward_views();
         let peers = self.peers.lock().unwrap();
         let online = |id: &str| peers.values().any(|p| p.id == id);
 
@@ -805,7 +810,7 @@ impl Service {
             linking_locked: self.link_window.lock().unwrap().locked,
             linked,
             nearby,
-            forwards: self.forward_views(),
+            forwards,
         }
     }
 
@@ -961,8 +966,12 @@ impl Service {
     /// (`forward::ports_in`) plus `extra_ports` (a login whose callback isn't
     /// in the link).
     pub async fn send_link_with_ports(self: &Arc<Self>, id: &str, url: &str, extra_ports: &[u16]) -> Result<(), String> {
+        if let Some(url) = crate::app_links::app_url(url) {
+            check_length(&url)?;
+            return self.send_app_link(id, url.as_str()).await;
+        }
         let Some(url) = web_url(url) else {
-            return Err("Only web links can be sent.".into());
+            return Err("Only web and app links can be sent.".into());
         };
         let mut ports = forward::ports_in(&url);
         for &port in extra_ports {
@@ -971,10 +980,7 @@ impl Service {
         if ports.len() > forward::MAX_PORTS {
             return Err(format!("At most {} ports can be forwarded with a link.", forward::MAX_PORTS));
         }
-        // The message around the link takes a few dozen bytes more.
-        if url.as_str().len() > wire::MAX_LEN - 1024 {
-            return Err("This link is too long to send to another device (over 63 KB).".into());
-        }
+        check_length(&url)?;
         if !self.store.lock().unwrap().is_linked(id) {
             return Err("That device isn't linked.".into());
         }
@@ -987,11 +993,21 @@ impl Service {
         sent
     }
 
+    async fn send_app_link(self: &Arc<Self>, id: &str, url: &str) -> Result<(), String> {
+        if !self.store.lock().unwrap().is_linked(id) {
+            return Err("That device isn't linked.".into());
+        }
+        self.send_and_wait(id, Msg::AppLink { url: url.to_string() }).await
+    }
+
     async fn send_open_link(self: &Arc<Self>, id: &str, url: &str, forwards: Vec<forward::Offer>) -> Result<(), String> {
+        self.send_and_wait(id, Msg::OpenLink { url: url.to_string(), forwards }).await
+    }
+
+    /// Sends a link and waits for the answer.
+    async fn send_and_wait(self: &Arc<Self>, id: &str, msg: Msg) -> Result<(), String> {
         let (mut tls, name) = self.connect(id).await?;
-        send(&mut tls, &Msg::OpenLink { url: url.to_string(), forwards })
-            .await
-            .map_err(|e| friendly(&e))?;
+        send(&mut tls, &msg).await.map_err(|e| friendly(&e))?;
         match timeout(STEP_TIMEOUT, recv(&mut tls)).await {
             Ok(Ok(Msg::NotLinked)) => {
                 // It unlinked while this side was offline. The connection is
@@ -1295,15 +1311,27 @@ impl Service {
     async fn answer_message(self: &Arc<Self>, mut tls: Tls, peer_id: &str, name: &str, linked: bool, msg: Msg) -> io::Result<()> {
         let peer_id = peer_id.to_string();
         match msg {
-            Msg::OpenLink { url, forwards } => {
-                if !linked {
-                    let sent = send(&mut tls, &Msg::NotLinked).await;
-                    if sent.is_ok() {
-                        // It unlinks itself on this answer.
-                        self.unlink_told(&peer_id);
-                    }
-                    return sent;
+            Msg::OpenLink { .. } | Msg::AppLink { .. } if !linked => {
+                let sent = send(&mut tls, &Msg::NotLinked).await;
+                if sent.is_ok() {
+                    // It unlinks itself on this answer.
+                    self.unlink_told(&peer_id);
                 }
+                sent
+            }
+            Msg::AppLink { url } => {
+                // Waits for the system to start the app.
+                let hooks = self.hooks.clone();
+                let opened = tokio::task::spawn_blocking(move || hooks.open_app_link(&url)).await;
+                match opened.unwrap_or_else(|e| Err(e.to_string())) {
+                    Ok(()) => send(&mut tls, &Msg::Ok).await,
+                    Err(message) => {
+                        log::info!("devices: didn't open an app link from {name}: {message}");
+                        reply_error(&mut tls, &message).await
+                    }
+                }
+            }
+            Msg::OpenLink { url, forwards } => {
                 let Some(url) = web_url(&url) else {
                     return reply_error(&mut tls, "Only web links can be opened.").await;
                 };
@@ -1403,6 +1431,14 @@ impl Service {
         self.hooks.changed();
         Ok(())
     }
+}
+
+/// The message around a link takes a few dozen bytes more.
+fn check_length(url: &url::Url) -> Result<(), String> {
+    if url.as_str().len() > wire::MAX_LEN - 1024 {
+        return Err("This link is too long to send to another device (over 63 KB).".into());
+    }
+    Ok(())
 }
 
 /// A device name fit to show and announce: without control or bidi

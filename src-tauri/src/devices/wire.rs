@@ -40,6 +40,9 @@ pub enum Msg {
         #[serde(default)]
         forwards: Vec<Offer>,
     },
+    /// Open this app link (`slack://...`) in its app. Answered with `ok` or
+    /// `error`; a LinkLane without app links closes the connection.
+    AppLink { url: String },
     /// Forward this connection to `localhost` on your side, on the port of
     /// `grant`. Answered with `ok` (then raw bytes both ways), `error`, or
     /// `forward_ended`.
@@ -51,7 +54,7 @@ pub enum Msg {
     StopForward { grant: String },
     /// The sender no longer links with you.
     Unlink,
-    /// Answer to `open_link` from a device this one isn't linked with (any
+    /// Answer to `open_link` and `app_link` from a device this one isn't linked with (any
     /// more). Sent over the pinned connection, so the sender can drop it.
     NotLinked,
     Ok,

@@ -5,6 +5,7 @@ use super::*;
 #[derive(Default)]
 struct TestHooks {
     opened: Mutex<Vec<String>>,
+    app_links: Mutex<Vec<String>>,
     code: Mutex<Option<String>>,
     changes: std::sync::atomic::AtomicUsize,
     /// The service, to look at it when a hook is called.
@@ -16,6 +17,13 @@ struct TestHooks {
 impl Hooks for TestHooks {
     fn open_link(&self, url: &str) {
         self.opened.lock().unwrap().push(url.to_string());
+    }
+    fn open_app_link(&self, url: &str) -> Result<(), String> {
+        if !url.starts_with("slack:") {
+            return Err("Add it first.".into());
+        }
+        self.app_links.lock().unwrap().push(url.to_string());
+        Ok(())
     }
     fn show_code(&self, _from: &str, code: &str) {
         *self.code.lock().unwrap() = Some(code.to_string());
@@ -106,6 +114,28 @@ async fn links_with_the_code_and_sends_a_link() {
 
     a.service.send_link(b.service.my_id(), "https://example.com/?q=1").await.unwrap();
     assert_eq!(*b.hooks.opened.lock().unwrap(), ["https://example.com/?q=1"]);
+}
+
+#[tokio::test]
+async fn sends_an_app_link_to_open_in_the_app_there() {
+    let (a, b) = (device("Mac").await, device("PC").await);
+    introduce(&a, &b);
+    assert_eq!(a.service.send_link(b.service.my_id(), "slack://x").await.unwrap_err(), "That device isn't linked.");
+    link(&a, &b).await;
+
+    a.service.send_link(b.service.my_id(), "slack://callback?code=1").await.unwrap();
+    assert_eq!(*b.hooks.app_links.lock().unwrap(), ["slack://callback?code=1"]);
+    assert!(b.hooks.opened.lock().unwrap().is_empty(), "not in the picker");
+    // Not on the other device's list, or not an app's link at all.
+    let err = a.service.send_link(b.service.my_id(), "figma://x").await.unwrap_err();
+    assert!(err.contains("Add it first."), "{err}");
+    assert!(a.service.send_link(b.service.my_id(), "ms-settings:about").await.is_err());
+
+    // The other device no longer knows this one: refused, and unlinked here.
+    b.service.store.lock().unwrap().linked.clear();
+    assert!(a.service.send_link(b.service.my_id(), "slack://again").await.is_err());
+    assert_eq!(b.hooks.app_links.lock().unwrap().len(), 1);
+    assert!(a.service.view().linked.is_empty());
 }
 
 #[tokio::test]
@@ -410,9 +440,11 @@ async fn says_when_a_link_is_too_long_to_send() {
     let (a, b) = (device("Mac").await, device("PC").await);
     introduce(&a, &b);
     link(&a, &b).await;
-    let url = format!("https://example.com/?q={}", "a".repeat(70_000));
-    let err = a.service.send_link(b.service.my_id(), &url).await.unwrap_err();
-    assert!(err.contains("too long"), "{err}");
+    for start in ["https://example.com/?q=", "slack://open?q="] {
+        let url = format!("{start}{}", "a".repeat(70_000));
+        let err = a.service.send_link(b.service.my_id(), &url).await.unwrap_err();
+        assert!(err.contains("too long"), "{err}");
+    }
 }
 
 #[tokio::test]
@@ -1102,4 +1134,13 @@ async fn open_forwards_dont_take_the_handshake_slots() {
     // a still takes links.
     b.service.send_link(a.service.my_id(), "https://example.com/").await.unwrap();
     assert_eq!(*a.hooks.opened.lock().unwrap(), ["https://example.com/"]);
+}
+
+/// Hangs when `view` looks up a name with `peers` locked: a device that was
+/// just unlinked isn't in the list, but can still have a port.
+#[tokio::test]
+async fn lists_the_port_of_a_device_that_isnt_linked() {
+    let (a, _b) = linked_pair().await;
+    a.service.grant_ports("gone", &[(1, forward::Kind::Callback)]);
+    assert_eq!(a.service.view().forwards[0].device, "the other computer");
 }
