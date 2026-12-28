@@ -772,6 +772,8 @@ impl Service {
         // Before `peers` is locked: it may ask the system.
         let name = self.name();
         let store = self.store.lock().unwrap().clone();
+        // Also before: it looks up names in `peers`.
+        let forwards = self.forward_views();
         let peers = self.peers.lock().unwrap();
         let online = |id: &str| peers.values().any(|p| p.id == id);
 
@@ -807,7 +809,7 @@ impl Service {
             linking_locked: self.link_window.lock().unwrap().locked,
             linked,
             nearby,
-            forwards: self.forward_views(),
+            forwards,
         }
     }
 

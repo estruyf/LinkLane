@@ -1133,3 +1133,12 @@ async fn open_forwards_dont_take_the_handshake_slots() {
     b.service.send_link(a.service.my_id(), "https://example.com/").await.unwrap();
     assert_eq!(*a.hooks.opened.lock().unwrap(), ["https://example.com/"]);
 }
+
+/// Hangs when `view` looks up a name with `peers` locked: a device that was
+/// just unlinked isn't in the list, but can still have a port.
+#[tokio::test]
+async fn lists_the_port_of_a_device_that_isnt_linked() {
+    let (a, _b) = linked_pair().await;
+    a.service.grant_ports("gone", &[(1, forward::Kind::Callback)]);
+    assert_eq!(a.service.view().forwards[0].device, "the other computer");
+}

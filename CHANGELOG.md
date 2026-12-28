@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on this computer, or on a linked computer. So you can sign in on one
   computer to an app on another.
 
+### Fixed
+
+- LinkLane could freeze when the device list was shown just as a device with
+  a forwarded port was unlinked.
+
 ## [0.4.0] - 2026-12-07
 
 ### Added
