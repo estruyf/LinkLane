@@ -73,12 +73,14 @@ export default function PreferencesWindow() {
   }, []);
   // LinkLane couldn't read its settings, and then doesn't save over them.
   const [notSaved, setNotSaved] = useState(false);
-  useEffect(() => {
-    if (!shown) return;
+  const checkSaved = useCallback(() => {
     invoke<{ keep_file?: boolean }>("load_settings")
       .then((settings) => setNotSaved(!!settings.keep_file))
       .catch(() => { });
-  }, [shown, activeTab]);
+  }, []);
+  useEffect(checkSaved, [checkSaved]);
+  // A factory reset does save.
+  useTauriEvent<null>("apps-updated", checkSaved);
 
   const devicesTabOpen = activeTab === "devices" && shown;
   useEffect(() => {

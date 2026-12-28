@@ -76,8 +76,11 @@ fn load_from(path: &Path) -> (Settings, Option<String>) {
     };
     let data = match read_if_there(path) {
         Ok(Some(data)) => data,
-        // Such as on a drive that isn't there yet when LinkLane starts.
-        Ok(None) if path.is_symlink() => return keep(format!("{} links to a missing file", path.display())),
+        // The file or its folder is a link, such as to a drive that isn't there
+        // yet when LinkLane starts.
+        Ok(None) if path.is_symlink() || !path.parent().is_some_and(Path::is_dir) => {
+            return keep(format!("{} links to something that isn't there", path.display()));
+        }
         Ok(None) => return (Settings::default(), None),
         Err(e) => return keep(e.to_string()),
     };
@@ -200,6 +203,9 @@ mod tests {
         fs::rename(&away, &real).unwrap();
         save_to(&path, &settings);
         assert!(path.is_symlink() && load_from(&real).0.apps[0].is("Safari", None));
+
+        // The same for the folder.
+        assert!(load_from(&dir.join("no-folder/settings.json")).0.keep_file);
         fs::remove_dir_all(&dir).ok();
     }
 
