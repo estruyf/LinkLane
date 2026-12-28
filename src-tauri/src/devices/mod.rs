@@ -966,6 +966,7 @@ impl Service {
     /// in the link).
     pub async fn send_link_with_ports(self: &Arc<Self>, id: &str, url: &str, extra_ports: &[u16]) -> Result<(), String> {
         if let Some(url) = crate::app_links::app_url(url) {
+            check_length(&url)?;
             return self.send_app_link(id, url.as_str()).await;
         }
         let Some(url) = web_url(url) else {
@@ -978,10 +979,7 @@ impl Service {
         if ports.len() > forward::MAX_PORTS {
             return Err(format!("At most {} ports can be forwarded with a link.", forward::MAX_PORTS));
         }
-        // The message around the link takes a few dozen bytes more.
-        if url.as_str().len() > wire::MAX_LEN - 1024 {
-            return Err("This link is too long to send to another device (over 63 KB).".into());
-        }
+        check_length(&url)?;
         if !self.store.lock().unwrap().is_linked(id) {
             return Err("That device isn't linked.".into());
         }
@@ -1320,13 +1318,18 @@ impl Service {
                 }
                 sent
             }
-            Msg::AppLink { url } => match self.hooks.open_app_link(&url) {
-                Ok(()) => send(&mut tls, &Msg::Ok).await,
-                Err(message) => {
-                    log::info!("devices: didn't open an app link from {name}: {message}");
-                    reply_error(&mut tls, &message).await
+            Msg::AppLink { url } => {
+                // Waits for the system to start the app.
+                let hooks = self.hooks.clone();
+                let opened = tokio::task::spawn_blocking(move || hooks.open_app_link(&url)).await;
+                match opened.unwrap_or_else(|e| Err(e.to_string())) {
+                    Ok(()) => send(&mut tls, &Msg::Ok).await,
+                    Err(message) => {
+                        log::info!("devices: didn't open an app link from {name}: {message}");
+                        reply_error(&mut tls, &message).await
+                    }
                 }
-            },
+            }
             Msg::OpenLink { url, forwards } => {
                 let Some(url) = web_url(&url) else {
                     return reply_error(&mut tls, "Only web links can be opened.").await;
@@ -1427,6 +1430,14 @@ impl Service {
         self.hooks.changed();
         Ok(())
     }
+}
+
+/// The message around a link takes a few dozen bytes more.
+fn check_length(url: &url::Url) -> Result<(), String> {
+    if url.as_str().len() > wire::MAX_LEN - 1024 {
+        return Err("This link is too long to send to another device (over 63 KB).".into());
+    }
+    Ok(())
 }
 
 /// A device name fit to show and announce: without control or bidi

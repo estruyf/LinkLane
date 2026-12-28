@@ -8,6 +8,7 @@ interface UseKeyboardNavOptions {
   apps: InstalledApp[];
   /** Linked devices listed after the browsers. */
   devices: DeviceView[];
+  onLaunch: (app: InstalledApp, keys: { shiftKey: boolean; altKey: boolean }) => void;
   onSendToDevice: (device: DeviceView) => void;
   url: string;
   focusedIndex: number;
@@ -18,6 +19,7 @@ interface UseKeyboardNavOptions {
 export function useKeyboardNav({
   apps,
   devices,
+  onLaunch,
   onSendToDevice,
   url,
   focusedIndex,
@@ -28,7 +30,7 @@ export function useKeyboardNav({
     async (e: KeyboardEvent) => {
       // Typing in a field (the ports for a device): not a hotkey.
       if (e.target instanceof HTMLInputElement) return;
-      const { key, metaKey, ctrlKey, altKey, shiftKey } = e;
+      const { key, metaKey, ctrlKey } = e;
       const commandKey = isMac ? metaKey : ctrlKey;
 
       // Escape → hide picker
@@ -53,7 +55,7 @@ export function useKeyboardNav({
       // Arrow navigation
       if (key === "ArrowDown") {
         e.preventDefault();
-        setFocusedIndex((prev) => Math.min(prev + 1, apps.length + devices.length - 1));
+        setFocusedIndex((prev) => Math.max(Math.min(prev + 1, apps.length + devices.length - 1), 0));
         return;
       }
 
@@ -74,16 +76,7 @@ export function useKeyboardNav({
       // Enter → launch focused app
       if (key === "Enter" && apps[focusedIndex]) {
         e.preventDefault();
-        if (!url) return;
-        await invoke("launch_browser", {
-          appName: apps[focusedIndex].name,
-          profile: apps[focusedIndex].profile,
-          url,
-          isPrivate: shiftKey,
-          isBackground: altKey,
-        });
-        const win = getCurrentWebviewWindow();
-        await win.hide();
+        if (url) onLaunch(apps[focusedIndex], e);
         return;
       }
 
@@ -94,20 +87,11 @@ export function useKeyboardNav({
         );
         if (matchedApp) {
           e.preventDefault();
-          if (!url) return;
-          await invoke("launch_browser", {
-            appName: matchedApp.name,
-            profile: matchedApp.profile,
-            url,
-            isPrivate: shiftKey,
-            isBackground: altKey,
-          });
-          const win = getCurrentWebviewWindow();
-          await win.hide();
+          if (url) onLaunch(matchedApp, e);
         }
       }
     },
-    [apps, devices, onSendToDevice, url, focusedIndex, setFocusedIndex]
+    [apps, devices, onLaunch, onSendToDevice, url, focusedIndex, setFocusedIndex]
   );
 
   // Attach global keydown listener

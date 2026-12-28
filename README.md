@@ -69,9 +69,9 @@ Good to know:
 
 - A linked computer can only open links here with a prefix on this computer's own list. Links to the web, files, mail and system settings can't be listed.
 - **Windows** sends these links to LinkLane at once, except for apps from the Microsoft Store. There it asks which app to use: choose LinkLane, and Always. Or choose it in Settings › Apps › Default apps › LinkLane.
-- **macOS** sends these links to LinkLane at once, without asking. Keep only one copy of LinkLane on the Mac: macOS can send the links to another copy.
+- **macOS** sends these links to LinkLane at once, without asking. Keep only one copy of LinkLane on the Mac: macOS can send the links to another copy. Some apps take their links back when they start. LinkLane takes them again when it starts, or remove the prefix and add it again.
 - If you install a Store app after you added its prefix, remove the prefix and add it again, so LinkLane knows the app.
-- **Remove** gives the links back to the app.
+- **Remove** gives the links back to the app. If you chose LinkLane for them on Windows, choose the app again in Settings first.
 
 #### macOS sign-in windows
 

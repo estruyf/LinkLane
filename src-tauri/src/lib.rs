@@ -167,6 +167,7 @@ pub fn run() {
             let handle2 = app.handle().clone();
             std::thread::spawn(move || {
                 let state = handle2.state::<AppState>();
+                app_links::take_listed(&state);
                 let changed = rescan_apps_initial(&state);
                 if changed {
                     handle2.emit("apps-updated", ()).ok();

@@ -26,12 +26,14 @@ pub struct LinkPrefix {
 
 /// Prefixes that aren't an app's: the web, files, mail, and ones the system
 /// handles, which another device mustn't open here.
-const NOT_APPS: [&str; 34] = [
+const NOT_APPS: &[&str] = &[
     "http", "https", "ws", "wss", "ftp", "file", "data", "blob", "about", "javascript", "vbscript", "view-source", "res",
     "mailto", "tel", "sms", "facetime", "webcal", "webcals", "urn", "ldap", "ldaps", "ssh", "sftp", "telnet", "smb", "afp",
-    "vnc", "rdp", "shell", "search", "read", "help", "applescript",
+    "cifs", "nfs", "vnc", "rdp", "shell", "search", "read", "help", "applescript", "message", "imessage", "workflow",
 ];
-const NOT_APP_PREFIXES: [&str; 7] = ["ms-", "microsoft", "windows", "search-", "web+", "x-apple", "com.apple"];
+const NOT_APP_PREFIXES: &[&str] = &[
+    "ms-", "microsoft", "windows", "search-", "web+", "x-apple", "com.apple", "facetime-", "itms", "shortcuts", "x-man",
+];
 
 /// Whether `scheme` (lowercase) can be an app's own link prefix.
 fn is_app_scheme(scheme: &str) -> bool {
@@ -74,29 +76,30 @@ fn parse_prefix(text: &str) -> Result<String, String> {
     }
 }
 
-/// `raw` when it is an app link with a prefix on the user's list.
-fn listed<'a>(settings: &'a Settings, raw: &str) -> Option<(Url, &'a LinkPrefix)> {
-    let url = app_url(raw)?;
-    let prefix = settings.link_prefixes.iter().find(|p| p.scheme == url.scheme())?;
-    Some((url, prefix))
+/// The user's entry for links with `scheme`.
+fn listed<'a>(settings: &'a Settings, scheme: &str) -> Option<&'a LinkPrefix> {
+    settings.link_prefixes.iter().find(|p| p.scheme == scheme)
 }
 
-/// Opens an app link in its app on this computer. `None`: not a link with a
-/// listed prefix.
+/// The app on this computer that opens `scheme:` links. Also when the user
+/// doesn't list them: the system can still send them here, such as after the
+/// settings were lost.
+fn app_here(state: &AppState, scheme: &str) -> Option<String> {
+    let before = listed(&state.settings.lock().unwrap(), scheme).and_then(|p| p.app.clone());
+    platform::scheme_app(scheme, before.as_deref())
+}
+
+/// Opens an app link in its app on this computer. `None`: not an app link.
 pub fn open_here(state: &AppState, raw: &str) -> Option<Result<(), String>> {
-    let (url, app) = {
-        let settings = state.settings.lock().unwrap();
-        let (url, prefix) = listed(&settings, raw)?;
-        (url, prefix.app.clone())
-    };
+    let url = app_url(raw)?;
     // The link itself isn't logged: a sign-in's holds a secret.
     let scheme = url.scheme();
-    Some(match platform::scheme_app(scheme, app.as_deref()) {
+    Some(match app_here(state, scheme) {
         Some(app) => {
             log::info!("opening a {scheme}: link in its app");
             platform::open_with(&app, url.as_str())
         }
-        None => Err(format!("No app there opens {scheme}: links.")),
+        None => Err(format!("There is no app for {scheme}: links.")),
     })
 }
 
@@ -108,20 +111,19 @@ pub fn open_from_device(app: &tauri::AppHandle, raw: &str) -> Result<(), String>
     if crate::sign_in::finish(app, raw) {
         return Ok(());
     }
-    open_here(&app.state::<AppState>(), raw).unwrap_or_else(|| {
-        let prefix = app_url(raw).map(|u| format!("{}: ", u.scheme())).unwrap_or_default();
-        Err(format!("Add {prefix}to App links in its LinkLane first (Preferences, Devices)."))
-    })
+    let state = app.state::<AppState>();
+    let url = app_url(raw).ok_or("That isn't an app link.")?;
+    let is_listed = listed(&state.settings.lock().unwrap(), url.scheme()).is_some();
+    if !is_listed {
+        return Err(format!("Add {}: to App links in its LinkLane first (Preferences, Devices).", url.scheme()));
+    }
+    open_here(&state, raw).unwrap_or(Ok(()))
 }
 
 /// For the picker: the app on this computer that opens the app link `url`.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_link_app(state: State<'_, AppState>, url: String) -> Option<InstalledApp> {
-    let app = {
-        let settings = state.settings.lock().unwrap();
-        let (url, prefix) = listed(&settings, &url)?;
-        platform::scheme_app(url.scheme(), prefix.app.as_deref())?
-    };
+    let app = app_here(&state, app_url(&url)?.scheme())?;
     Some(InstalledApp {
         name: platform::scheme_app_name(&app),
         profile: None,
@@ -171,14 +173,42 @@ pub fn add_link_prefix(app: tauri::AppHandle, state: State<'_, AppState>, prefix
 }
 
 #[tauri::command]
-pub fn remove_link_prefix(app: tauri::AppHandle, state: State<'_, AppState>, scheme: String) {
+pub fn remove_link_prefix(app: tauri::AppHandle, state: State<'_, AppState>, scheme: String) -> Result<(), String> {
     let mut settings = state.settings.lock().unwrap();
     if let Some(i) = settings.link_prefixes.iter().position(|p| p.scheme == scheme) {
-        let prefix = settings.link_prefixes.remove(i);
-        platform::give_back_scheme(&prefix.scheme, prefix.app.as_deref());
+        if !give_back(&settings.link_prefixes[i]) {
+            return Err(if cfg!(windows) {
+                format!("Windows still opens {scheme}: links with LinkLane. Choose their app in Settings › Apps › Default apps, then remove it here.")
+            } else {
+                format!("macOS still sends {scheme}: links to LinkLane. Try again.")
+            });
+        }
+        settings.link_prefixes.remove(i);
         save_settings(&settings);
     }
     app.emit("link-prefixes-changed", ()).ok();
+    Ok(())
+}
+
+/// Gives these links back to their app. False: they still come here, so the
+/// prefix must stay on the list, which knows the app. On Windows that is when
+/// the user chose LinkLane for them, which only the user can change.
+pub fn give_back(prefix: &LinkPrefix) -> bool {
+    let (scheme, app) = (&prefix.scheme, prefix.app.as_deref());
+    platform::give_back_scheme(scheme, app);
+    !platform::scheme_is_ours(scheme) || platform::scheme_app(scheme, app).is_none()
+}
+
+/// Takes the listed links that don't come here any more, at startup: some apps
+/// take theirs back when they start, and Windows forgets LinkLane's when it is
+/// uninstalled and installed again.
+pub fn take_listed(state: &AppState) {
+    let prefixes = state.settings.lock().unwrap().link_prefixes.clone();
+    for scheme in prefixes.iter().map(|p| &p.scheme).filter(|s| !platform::scheme_is_ours(s)) {
+        if let Err(e) = platform::take_scheme(scheme) {
+            log::warn!("couldn't take {scheme}: links again: {e}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -209,20 +239,21 @@ mod tests {
 
     #[test]
     fn refuses_the_web_and_the_system() {
-        for text in ["", "://", "https://example.com", "file:", "mailto:", "javascript:", "ms-settings:", "search-ms:", "C:\\x", "a b", "a\\b", "1app", ".exe"] {
+        for text in ["", "://", "https://example.com", "file:", "mailto:", "javascript:", "ms-settings:", "search-ms:", "shortcuts://run", "itms-services:", "cifs:", "C:\\x", "a b", "a\\b", "1app", ".exe"] {
             assert!(parse_prefix(text).is_err(), "{text}");
         }
     }
 
     #[test]
-    fn only_listed_prefixes_open() {
+    fn finds_the_entry_of_a_link() {
         let settings = Settings {
             link_prefixes: vec![LinkPrefix { scheme: "slack".into(), app: None }],
             ..Settings::default()
         };
-        assert_eq!(listed(&settings, "SLACK://open?a=1").unwrap().0.as_str(), "slack://open?a=1");
-        for other in ["figma://open", "https://slack.com", "ms-settings:about", "slack", ""] {
-            assert!(listed(&settings, other).is_none(), "{other}");
+        assert!(listed(&settings, app_url("SLACK://open?a=1").unwrap().scheme()).is_some());
+        assert!(listed(&settings, app_url("figma://open").unwrap().scheme()).is_none());
+        for other in ["https://slack.com", "ms-settings:about", "slack", ""] {
+            assert!(app_url(other).is_none(), "{other}");
         }
     }
 

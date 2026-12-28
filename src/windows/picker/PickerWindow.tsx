@@ -17,23 +17,30 @@ export default function PickerWindow() {
   const [url, setUrl] = useState("");
   const [noUrlMessage, setNoUrlMessage] = useState("");
   const [isResized, setIsResized] = useState(false);
-  const { apps, loading, refetch } = useApps();
+  const { apps, loading: loadingApps, refetch } = useApps();
   // An app link (slack://…) opens in its own app, not in a browser.
   const isAppLink = url !== "" && !/^(https?|file):/i.test(url);
-  const [linkApp, setLinkApp] = useState<InstalledApp | null>(null);
+  // Undefined while LinkLane looks for it.
+  const [linkApp, setLinkApp] = useState<InstalledApp | null>();
+  // Counts too when the same link opens again: the app may be new.
+  const [opened, setOpened] = useState(0);
   useEffect(() => {
-    setLinkApp(null);
+    setLinkApp(undefined);
     if (!isAppLink) return;
     let current = true;
     invoke<InstalledApp | null>("get_link_app", { url })
       .then((app) => {
         if (current) setLinkApp(app);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (current) setLinkApp(null);
+      });
     return () => {
       current = false;
     };
-  }, [url, isAppLink]);
+  }, [url, isAppLink, opened]);
+  const findingApp = isAppLink && linkApp === undefined;
+  const loading = loadingApps || findingApp;
   const visibleApps = isAppLink ? (linkApp ? [linkApp] : []) : apps.filter((app) => !app.is_hidden);
   const [focusedIndex, setFocusedIndex] = useState(0);
   const buttonRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -48,32 +55,65 @@ export default function PickerWindow() {
   // came in doesn't hide that picker or show its error over it.
   const shownLink = useRef(0);
 
+  // Shows a message instead of the list for a while.
+  const showMessage = useCallback((message: string, ms: number, thenHide: boolean) => {
+    const link = shownLink.current;
+    setNoUrlMessage(message);
+    setTimeout(() => {
+      if (shownLink.current !== link) return;
+      setNoUrlMessage("");
+      if (thenHide) getCurrentWebviewWindow().hide();
+    }, ms);
+  }, []);
+
+  // Hides the picker once the link was handed over, or says why it wasn't.
+  const handOver = useCallback(
+    async (how: () => Promise<unknown>, failed: string) => {
+      const link = shownLink.current;
+      try {
+        await how();
+        if (shownLink.current === link) await getCurrentWebviewWindow().hide();
+      } catch (err) {
+        if (shownLink.current === link) showMessage(`${failed} ${err}`, 3000, false);
+      }
+    },
+    [showMessage],
+  );
+
+  const launch = useCallback(
+    (app: InstalledApp, keys: { shiftKey: boolean; altKey: boolean }) => {
+      if (!url) return;
+      const args = {
+        appName: app.name,
+        profile: app.profile,
+        url,
+        isPrivate: keys.shiftKey,
+        isBackground: keys.altKey,
+      };
+      handOver(() => invoke("launch_browser", args), `Couldn't open it in ${app.name}.`);
+    },
+    [url, handOver],
+  );
+
   // Sends the link to a linked device, whose own picker then opens.
   const sendToDevice = useCallback(
     async (device: DeviceView, ports?: number[]) => {
       if (!url || sendingTo) return;
       const link = shownLink.current;
       setSendingTo(device.id);
-      try {
-        await invoke("send_to_device", { id: device.id, url, ports });
-        if (shownLink.current === link) await getCurrentWebviewWindow().hide();
-      } catch (err) {
-        if (shownLink.current === link) {
-          setNoUrlMessage(`Couldn't open it on ${device.name}. ${err}`);
-          setTimeout(() => {
-            if (shownLink.current === link) setNoUrlMessage("");
-          }, 3000);
-        }
-      } finally {
-        // A new link may have come in and started its own send meanwhile.
-        if (shownLink.current === link) setSendingTo(null);
-      }
+      await handOver(
+        () => invoke("send_to_device", { id: device.id, url, ports }),
+        `Couldn't open it on ${device.name}.`,
+      );
+      // A new link may have come in and started its own send meanwhile.
+      if (shownLink.current === link) setSendingTo(null);
     },
-    [url, sendingTo],
+    [url, sendingTo, handOver],
   );
 
   const handleUrlOpened = useCallback((payload: string) => {
     shownLink.current++;
+    setOpened((n) => n + 1);
     // A send for the previous link mustn't block this one.
     setSendingTo(null);
     setPortsFor(null);
@@ -84,20 +124,12 @@ export default function PickerWindow() {
   }, [refetch]);
 
   const handleNoUrl = useCallback(() => {
-    setNoUrlMessage("No URL to restore. Open a link first.");
-    setTimeout(() => {
-      setNoUrlMessage("");
-      getCurrentWebviewWindow().hide();
-    }, 2000);
-  }, []);
+    showMessage("No URL to restore. Open a link first.", 2000, true);
+  }, [showMessage]);
 
   const handleInvalidCopiedUrl = useCallback(() => {
-    setNoUrlMessage("Clipboard does not contain a valid URL.");
-    setTimeout(() => {
-      setNoUrlMessage("");
-      getCurrentWebviewWindow().hide();
-    }, 2000);
-  }, []);
+    showMessage("Clipboard does not contain a valid URL.", 2000, true);
+  }, [showMessage]);
 
   // LinkLane can't catch the link this sign-in ends with (macOS).
   const handleLaunchFailed = useCallback((message: string) => {
@@ -130,8 +162,10 @@ export default function PickerWindow() {
   useKeyboardNav({
     apps: visibleApps,
     devices: onlineDevices,
+    onLaunch: launch,
     onSendToDevice: sendToDevice,
-    url,
+    // Without its app in the list, Enter would send the link to a device.
+    url: findingApp ? "" : url,
     focusedIndex,
     setFocusedIndex,
     buttonRefs,
@@ -248,8 +282,7 @@ export default function PickerWindow() {
                 <AppButton
                   key={appKey(app)}
                   app={app}
-                  url={url}
-                  index={index}
+                  onLaunch={launch}
                   focused={index === focusedIndex}
                   ref={(el) => {
                     buttonRefs.current[index] = el;
