@@ -87,10 +87,10 @@ pub fn set_as_default_browser() {
 pub fn factory_reset(app: tauri::AppHandle, state: State<'_, AppState>) {
     {
         let mut settings = state.settings.lock().unwrap();
-        for prefix in &settings.link_prefixes {
-            crate::platform::give_back_scheme(&prefix.scheme, prefix.app.as_deref());
-        }
-        *settings = crate::settings::Settings::default();
+        // Links that can't be given back stay listed, to remove later.
+        settings.link_prefixes.retain(|prefix| !crate::app_links::give_back(prefix));
+        let link_prefixes = std::mem::take(&mut settings.link_prefixes);
+        *settings = crate::settings::Settings { link_prefixes, ..Default::default() };
         crate::settings::save_settings(&settings);
     }
 

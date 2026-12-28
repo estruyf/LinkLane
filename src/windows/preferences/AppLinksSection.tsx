@@ -13,6 +13,7 @@ export default function AppLinksSection({ visible }: { visible: boolean }) {
   const [prefixes, setPrefixes] = useState<LinkPrefix[]>([]);
   const [text, setText] = useState("");
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
 
   const refresh = useCallback(() => {
     invoke<LinkPrefix[]>("get_link_prefixes").then(setPrefixes).catch(() => {});
@@ -26,13 +27,18 @@ export default function AppLinksSection({ visible }: { visible: boolean }) {
     return () => window.removeEventListener("focus", refresh);
   }, [visible, refresh]);
 
-  const add = async () => {
+  const change = async (command: string, args: Record<string, string>) => {
+    if (busy) return false;
+    setBusy(true);
+    setError("");
     try {
-      await invoke("add_link_prefix", { prefix: text });
-      setText("");
-      setError("");
+      await invoke(command, args);
+      return true;
     } catch (err) {
       setError(String(err));
+      return false;
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -55,7 +61,7 @@ export default function AppLinksSection({ visible }: { visible: boolean }) {
                   </span>
                 </span>
                 <button
-                  onClick={() => invoke("remove_link_prefix", { scheme: prefix.scheme }).catch(() => {})}
+                  onClick={() => change("remove_link_prefix", { scheme: prefix.scheme })}
                   className={secondary}
                   type="button"
                   aria-label={`Remove ${prefix.scheme}://`}
@@ -89,9 +95,9 @@ export default function AppLinksSection({ visible }: { visible: boolean }) {
       )}
       <form
         className="mt-3 flex gap-2"
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
-          add();
+          if (await change("add_link_prefix", { prefix: text })) setText("");
         }}
       >
         <input
@@ -102,7 +108,7 @@ export default function AppLinksSection({ visible }: { visible: boolean }) {
           spellCheck={false}
           className="min-w-0 flex-1 rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm dark:border-gray-600 dark:bg-gray-800"
         />
-        <button className={primary} disabled={!text.trim()} type="submit">
+        <button className={primary} disabled={busy || !text.trim()} type="submit">
           Add
         </button>
       </form>
