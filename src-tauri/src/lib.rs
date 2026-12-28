@@ -75,6 +75,7 @@ pub fn run() {
             launch_browser,
             get_current_url,
             app_links::get_link_app,
+            app_links::open_app_link,
             app_links::get_link_prefixes,
             app_links::add_link_prefix,
             app_links::remove_link_prefix,

@@ -71,7 +71,7 @@ Good to know:
 - **Windows** sends these links to LinkLane at once, except for apps from the Microsoft Store. There it asks which app to use: choose LinkLane, and Always. Or choose it in Settings › Apps › Default apps › LinkLane.
 - **macOS** sends these links to LinkLane at once, without asking. Keep only one copy of LinkLane on the Mac: macOS can send the links to another copy. Some apps take their links back when they start. LinkLane takes them again when it starts, or remove the prefix and add it again.
 - Some Mac apps sign in through a macOS sign-in window (“App” Wants to Use “website” to Sign In) instead of a normal link. LinkLane doesn't see those, so such a sign-in can't be done on another computer.
-- If you install a Store app after you added its prefix, remove the prefix and add it again, so LinkLane knows the app.
+- If you install a Store app after you added its prefix, choose that app for the links in Settings › Apps › Default apps, then remove the prefix and add it again, so LinkLane knows the app.
 - **Remove** gives the links back to the app. If you chose LinkLane for them on Windows, choose the app again in Settings first.
 
 If a computer doesn't show up:

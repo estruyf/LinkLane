@@ -21,7 +21,6 @@ pub(crate) fn is_launchable_url(url: &str) -> bool {
 
 #[tauri::command]
 pub fn launch_browser(
-    state: State<'_, AppState>,
     app_name: String,
     profile: Option<String>,
     url: String,
@@ -31,11 +30,6 @@ pub fn launch_browser(
     if !is_launchable_url(&url) {
         log::warn!("launch_browser: refusing to open {:?} in {}", url, app_name);
         return Err(format!("Not a URL LinkLane can open: {:?}", url));
-    }
-
-    // An app link has one app here, the only entry the picker shows for it.
-    if let Some(opened) = crate::app_links::open_here(&state, &url) {
-        return opened;
     }
 
     let known = known_apps();
