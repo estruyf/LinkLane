@@ -127,10 +127,10 @@ fn begin(app: &'static AppHandle, request: Request) {
     let (url, scheme) = unsafe {
         let url: Retained<NSURL> = msg_send![&request.0, URL];
         let scheme: Option<Retained<NSString>> = msg_send![&request.0, callbackURLScheme];
-        (url.absoluteString(), scheme.map(|s| s.to_string().to_ascii_lowercase()))
+        (url.absoluteString(), callback_scheme(scheme.map(|s| s.to_string())))
     };
     let id = id_of(&request.0);
-    let (Some(url), Some(scheme)) = (url, scheme.filter(|s| app_links::is_callback_scheme(s))) else {
+    let (Some(url), Some(scheme)) = (url, scheme) else {
         log::warn!("sign-in: refused, LinkLane can't catch the link it ends with");
         cancel(&request);
         return;
@@ -148,6 +148,11 @@ fn begin(app: &'static AppHandle, request: Request) {
     if first {
         std::thread::spawn(move || watch(app));
     }
+}
+
+/// The prefix of the link a sign-in ends with. None: LinkLane can't catch it.
+fn callback_scheme(asked: Option<String>) -> Option<String> {
+    asked.map(|s| s.to_ascii_lowercase()).filter(|s| app_links::is_callback_scheme(s))
 }
 
 /// Cancels the sign-ins nobody finishes, until none is left.
@@ -226,17 +231,19 @@ pub fn finish(app: &AppHandle, raw: &str) -> bool {
     app.run_on_main_thread(move || {
         // The whole of it, so it is dropped here too.
         let found = found;
-        match NSURL::URLWithString(&NSString::from_str(&raw)) {
-            Some(url) => {
-                let _: () = unsafe { msg_send![&found.request.0, completeWithCallbackURL: &*url] };
-                log::info!("sign-in: gave the app its {}: link", found.scheme);
-            }
-            None => cancel(&found.request),
-        }
+        answer(&found.request, &raw);
+        log::info!("sign-in: answered the app that waited for a {}: link", found.scheme);
         tidy_up();
     })
     .ok();
     true
+}
+
+fn answer(request: &Request, raw: &str) {
+    match NSURL::URLWithString(&NSString::from_str(raw)) {
+        Some(url) => unsafe { msg_send![&request.0, completeWithCallbackURL: &*url] },
+        None => cancel(request),
+    }
 }
 
 /// The sign-in that `raw` finishes: the last one opened that asked for its
@@ -341,6 +348,7 @@ fn remembered(dir: &Path) -> Vec<(String, Option<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use objc2::DefinedClass;
 
     fn waiting(url: &str, scheme: &str, opened: bool) -> Waiting<()> {
         Waiting { id: url.into(), url: url.into(), scheme: scheme.into(), opened, sending: 0, since: Instant::now(), request: () }
@@ -371,6 +379,7 @@ mod tests {
 
         let opened = waiting("https://a/", "one", true);
         assert!(!is_over(&opened, None, now));
+        assert!(!is_over(&opened, None, opened.since + Duration::from_secs(9 * 60)));
 
         let mut sending = waiting("https://a/", "one", false);
         sending.sending = 1;
@@ -383,6 +392,44 @@ mod tests {
         sending.sent(false);
         assert!(!is_over(&sending, None, now));
         assert!(is_over(&opened, None, opened.since + TIME_LIMIT + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn only_takes_a_prefix_an_app_can_have() {
+        assert_eq!(callback_scheme(Some("Slack".into())).as_deref(), Some("slack"));
+        for refused in [None, Some("https"), Some("com.apple.x")] {
+            assert_eq!(callback_scheme(refused.map(String::from)), None, "{refused:?}");
+        }
+    }
+
+    define_class!(
+        // SAFETY: NSObject has no rules for subclasses, and this has no Drop.
+        #[unsafe(super(NSObject))]
+        #[ivars = std::cell::RefCell<Vec<String>>]
+        struct FakeRequest;
+
+        impl FakeRequest {
+            #[unsafe(method(completeWithCallbackURL:))]
+            fn complete(&self, url: &NSURL) {
+                self.ivars().borrow_mut().push(url.absoluteString().unwrap().to_string());
+            }
+
+            #[unsafe(method(cancelWithError:))]
+            fn cancel(&self, error: &AnyObject) {
+                let code: isize = unsafe { msg_send![error, code] };
+                self.ivars().borrow_mut().push(format!("error {code}"));
+            }
+        }
+    );
+
+    #[test]
+    fn the_app_hears_how_its_sign_in_ended() {
+        let fake = FakeRequest::alloc().set_ivars(Default::default());
+        let fake: Retained<FakeRequest> = unsafe { msg_send![super(fake), init] };
+        let request = Request(unsafe { Retained::cast_unchecked(fake.clone()) });
+        answer(&request, "one://cb?code=1");
+        cancel(&request);
+        assert_eq!(*fake.ivars().borrow(), ["one://cb?code=1", "error 1"]);
     }
 
     #[test]

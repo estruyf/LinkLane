@@ -122,7 +122,8 @@ pub fn open_from_device(app: &tauri::AppHandle, raw: &str) -> Result<(), String>
     open_here(&state, &url)
 }
 
-/// Only with a prefix on this computer's own list, so a linked device can't
+/// Only with a prefix on this computer's own list (a sign-in that waits here
+/// was looked at before), so a linked device can't
 /// open just any app.
 fn allowed_from_device(settings: &Settings, raw: &str) -> Result<Url, String> {
     let url = app_url(raw).ok_or(NOT_AN_APP_LINK)?;

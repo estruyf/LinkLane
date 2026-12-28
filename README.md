@@ -73,7 +73,7 @@ List the start of such links in **Preferences → Devices → App links** (`slac
 
 Good to know:
 
-- A linked computer can only open links here with a prefix on this computer's own list. Links to the web, files, mail and the system itself (such as everything that starts with `ms-`) can't be listed.
+- A linked computer can only open links here with a prefix on this computer's own list, or one a [sign-in here](#macos-sign-in-windows) waits for. Links to the web, files, mail and the system itself (such as everything that starts with `ms-`) can't be listed.
 - **Windows** sends these links to LinkLane at once, except for apps from the Microsoft Store. There it asks which app to use: choose LinkLane, and Always. Or choose it in Settings › Apps › Default apps › LinkLane.
 - **macOS** sends these links to LinkLane at once, without asking. Keep only one copy of LinkLane on the Mac: macOS can send the links to another copy. Some apps take their links back when they start. LinkLane takes them again when it starts, or remove the prefix and add it again.
 - If you install a Store app after you added its prefix, choose that app for the links in Settings › Apps › Default apps, then remove the prefix and add it again, so LinkLane knows the app.
@@ -83,9 +83,9 @@ Good to know:
 
 Some Mac apps don't open a normal link to sign in, but ask macOS for a sign-in window (“App” Wants to Use “website” to Sign In). With LinkLane as the default browser, the picker opens for those too, and LinkLane gives the result back to the app.
 
-- **In a browser on this Mac:** nothing to set up. While the sign-in is open, LinkLane catches the app's links, and gives them back to the app after.
-- **On a linked computer:** add the app's prefix to App links on that computer, and send the result back to this Mac from its picker. It needn't be on this Mac's list: while an app here waits for it, a linked computer may send that one kind of link.
-- Closing the picker cancels the sign-in. If you opened the page but won't finish, choose **Cancel Sign-in** in LinkLane's menu bar menu. LinkLane does it after 10 minutes. macOS handles one sign-in at a time, so the next one waits until then.
+- **In a browser on this Mac:** nothing to set up. At the end the browser asks to open LinkLane: allow it. LinkLane catches the app's links while the sign-in is open, and gives them back to the app after.
+- **On a linked computer:** add the app's prefix to App links on that computer, and send the result back to this Mac from its picker. It needn't be on this Mac's list: while an app here waits for it, a linked computer may send that one kind of link. LinkLane's log on this Mac (`~/Library/Logs/com.eliostruyf.linklane/LinkLane.log`) names the prefix the app waits for.
+- Closing the picker, also by clicking next to it, cancels the sign-in: start it again in the app. If you opened the page but won't finish, choose **Cancel Sign-in** in LinkLane's menu bar menu. LinkLane does it after 10 minutes. macOS handles one sign-in at a time, so the next one waits until then.
 - Private sign-ins, and ones that end on a web page instead of an app link, still open in Safari.
 - Only releases, and builds with the provisioning profile, get these, see [Build](#build-with-macos-sign-in-windows). In others they open in Safari. When you replace a build that gets them by one that does not, log out of your Mac and in again: until then macOS can still choose LinkLane, and the sign-in hangs.
 
