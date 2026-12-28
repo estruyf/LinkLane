@@ -2,7 +2,12 @@
 # Prepares a build that macOS hands sign-in windows to (src/sign_in.rs), and
 # prints the config to build it with:
 #
-#   npm run tauri build -- --config "$(src-tauri/macos/sign-in-build.sh LinkLane.provisionprofile)"
+#   export APPLE_SIGNING_IDENTITY="Developer ID Application: ..."
+#   npm run tauri build -- --config "$(src-tauri/macos/sign-in-build.sh)"
+#
+# Another profile and bundle id, to test with your own Apple account:
+#
+#   sign-in-build.sh <profile> <bundle id>
 #
 # macOS only hands them to an app with an application identifier, which needs a
 # provisioning profile for its bundle id and signing certificate. Never add
@@ -10,9 +15,11 @@
 # never hands it over, and the sign-in hangs.
 set -eu
 
-profile="$1"
+tauri="$(cd "$(dirname "$0")/.." && pwd)"
+profile="${1:-$tauri/LinkLane.provisionprofile}"
 identifier="${2:-com.eliostruyf.linklane}"
-out="$(cd "$(dirname "$0")/.." && pwd)/target/sign-in"
+identity="${APPLE_SIGNING_IDENTITY:?Set it to the certificate to sign with}"
+out="$tauri/target/sign-in"
 rm -rf "$out" && mkdir -p "$out"
 
 cp "$profile" "$out/embedded.provisionprofile"
@@ -21,12 +28,34 @@ plutil -extract Entitlements xml1 -o "$out/entitlements.plist" "$out/profile.pli
 # Allowed by the profile, not used.
 plutil -remove keychain-access-groups "$out/entitlements.plist" >/dev/null 2>&1 || true
 
-# With a profile for another app, macOS refuses to start LinkLane.
+# With a profile for another app or certificate, macOS refuses to start LinkLane.
 app_id="$(/usr/libexec/PlistBuddy -c 'Print :com.apple.application-identifier' "$out/entitlements.plist")"
 if [ "${app_id#*.}" != "$identifier" ]; then
   echo "This profile is for ${app_id#*.}, not $identifier." >&2
   exit 1
 fi
+
+allowed=""
+i=0
+while cert="$(plutil -extract "DeveloperCertificates.$i" raw -o - "$out/profile.plist" 2>/dev/null)"; do
+  allowed="$allowed $(echo "$cert" | base64 --decode | shasum -a 1 | cut -d ' ' -f 1 | tr a-f A-F)"
+  i=$((i + 1))
+done
+signing="$(security find-identity -v -p codesigning | grep -F -- "$identity" | awk '{print $2}' | sort -u)"
+if [ -z "$signing" ]; then
+  echo "No valid certificate \"$identity\" to sign with." >&2
+  exit 1
+fi
+for sha1 in $signing; do
+  case "$allowed " in
+    *" $sha1 "*) ;;
+    *)
+      echo "$profile isn't made for the certificate \"$identity\" ($sha1)." >&2
+      echo "Make a new profile with that certificate at developer.apple.com and replace the file." >&2
+      exit 1
+      ;;
+  esac
+done
 
 cat > "$out/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

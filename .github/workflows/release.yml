@@ -120,16 +120,14 @@ jobs:
           echo "Note: Building Windows ARM (aarch64-pc-windows-msvc) on GitHub hosted x86 runners may require Visual Studio ARM toolchain/linker support."
           echo "If you encounter linker errors, consider using a self-hosted Windows ARM64 runner or provisioning the Visual Studio components for ARM64."
 
-      # Without the secret LinkLane builds as before, and macOS keeps sign-in
-      # windows in Safari.
+      # Stops the release when the provisioning profile isn't made for the
+      # certificate: macOS wouldn't open that app.
       - name: Set up macOS sign-in windows
         id: sign_in
         env:
-          APPLE_PROVISIONING_PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
+          APPLE_SIGNING_IDENTITY: ${{ env.CERT_ID }}
         run: |
-          [ -n "$APPLE_PROVISIONING_PROFILE" ] || exit 0
-          echo "$APPLE_PROVISIONING_PROFILE" | base64 --decode > "$RUNNER_TEMP/LinkLane.provisionprofile"
-          CONFIG="$(src-tauri/macos/sign-in-build.sh "$RUNNER_TEMP/LinkLane.provisionprofile")"
+          CONFIG="$(src-tauri/macos/sign-in-build.sh)"
           echo "args=--config $CONFIG" >> "$GITHUB_OUTPUT"
 
       # With an empty tagName this only builds; with a tag it also creates the
