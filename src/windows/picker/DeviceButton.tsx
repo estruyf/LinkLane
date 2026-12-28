@@ -6,13 +6,13 @@ interface Props {
   focused: boolean;
   sending: boolean;
   onSend: (device: DeviceView) => void;
-  /** "Send with callback…": for a login whose callback isn't in the link. */
-  onAskCallback: (device: DeviceView) => void;
+  /** "Send with port…": for a login whose callback isn't in the link. */
+  onAskPorts?: (device: DeviceView) => void;
 }
 
 /** A linked device in the picker: sends the link to its LinkLane. */
 const DeviceButton = forwardRef<HTMLButtonElement, Props>(
-  function DeviceButton({ device, focused, sending, onSend, onAskCallback }, ref) {
+  function DeviceButton({ device, focused, sending, onSend, onAskPorts }, ref) {
     const muted = focused ? "text-blue-100" : "text-gray-500 dark:text-gray-400";
     return (
       <div
@@ -37,18 +37,18 @@ const DeviceButton = forwardRef<HTMLButtonElement, Props>(
           </span>
           <span className={`shrink-0 text-xs ${muted}`}>{sending ? "Sending…" : "→"}</span>
         </button>
-        <button
-          onClick={() => onAskCallback(device)}
+        {onAskPorts && <button
+          onClick={() => onAskPorts(device)}
           className={`mr-2 shrink-0 rounded-md px-1.5 py-0.5 text-xs ${muted} opacity-0 hover:bg-black/10 focus:opacity-100 group-hover:opacity-100 dark:hover:bg-white/10 ${
             focused ? "opacity-100" : ""
           }`}
           type="button"
           tabIndex={-1}
-          title={`Send to ${device.name} with a port or app to come back to (a login whose callback isn't in the link)`}
-          aria-label={`Send to ${device.name} with a port or app to come back to`}
+          title={`Send to ${device.name} with a port forwarded (a login whose callback isn't in the link)`}
+          aria-label={`Send to ${device.name} with a port forwarded`}
         >
-          callback
-        </button>
+          :port
+        </button>}
       </div>
     );
   }

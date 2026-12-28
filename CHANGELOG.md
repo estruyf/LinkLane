@@ -9,12 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Sign-ins that open an app work on linked devices.** Some apps sign in
-  through the browser and are then opened by their own link (`vscode://`,
-  `slack://`). Send such a sign-in to another computer and that link comes
-  back to this one and opens the app here. If the app isn't in the sign-in
-  link, click **callback** (it was **:port**) next to the computer in the
-  picker and type its name.
+- **App links.** List the start of links that open an app (`slack://`) in
+  Preferences › Devices, and the picker asks where to open them: in the app
+  on this computer, or on a linked computer. So you can sign in on one
+  computer to an app on another.
 
 ## [0.4.0] - 2026-12-07
 

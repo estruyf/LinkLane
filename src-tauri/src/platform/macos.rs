@@ -177,31 +177,42 @@ pub fn profile_source(app_name: &str) -> Option<crate::profiles::Source> {
     Some(crate::profiles::Source { family, dir: dirs::data_dir()?.join(dir) })
 }
 
-/// Whether an app on this computer opens `scheme:` links.
-pub fn opens_scheme(scheme: &str) -> bool {
-    use objc2_app_kit::NSWorkspace;
-    use objc2_foundation::{NSString, NSURL};
-    NSURL::URLWithString(&NSString::from_str(&format!("{scheme}://x")))
-        .and_then(|url| NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&url))
-        .is_some()
+/// Makes `scheme:` links open LinkLane. Returns the app that had them (its
+/// path).
+pub fn take_scheme(_scheme: &str) -> Result<Option<String>, String> {
+    Err("LinkLane can't catch app links on a Mac yet.".into())
 }
 
-/// Opens an app link in its app.
-pub fn open_app_link(url: &str) -> Result<(), String> {
-    match Command::new("open").arg(url).status() {
+/// Takes back `take_scheme`: `app` opens these links again.
+pub fn give_back_scheme(_scheme: &str, _app: Option<&str>) {}
+
+/// Whether macOS sends `scheme:` links to LinkLane.
+pub fn scheme_is_ours(_scheme: &str) -> bool {
+    false
+}
+
+/// The path of the app here that opens `scheme:` links: `before` (from
+/// `take_scheme`), or another one that can.
+pub fn scheme_app(_scheme: &str, before: Option<&str>) -> Option<String> {
+    before.filter(|path| std::path::Path::new(path).exists()).map(str::to_string)
+}
+
+pub fn scheme_app_name(path: &str) -> String {
+    std::path::Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or(path).to_string()
+}
+
+/// The app's icon as a 64x64 PNG.
+pub fn scheme_app_icon(path: &str) -> Option<Vec<u8>> {
+    app_icon_png(&scheme_app_name(path))
+}
+
+/// Opens `url` in the app at `path`.
+pub fn open_with(path: &str, url: &str) -> Result<(), String> {
+    match Command::new("open").args(["-a", path, url]).status() {
         Ok(status) if status.success() => Ok(()),
-        _ => Err("macOS couldn't open its app.".into()),
+        _ => Err("macOS couldn't open the app.".into()),
     }
 }
-
-/// Makes `scheme:` links open LinkLane until `release_scheme`.
-pub fn capture_scheme(_scheme: &str) -> Result<(), String> {
-    Err("LinkLane can't do that on a Mac yet".into())
-}
-
-pub fn release_scheme(_scheme: &str) {}
-
-pub fn release_all_schemes() {}
 
 pub fn is_default_browser() -> bool {
     log::debug!("is_default_browser: checking default HTTP handler via swift");

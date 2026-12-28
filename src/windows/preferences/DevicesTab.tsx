@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useDevices } from "../../hooks/useDevices";
 import { isMac } from "../../platform";
 import type { DeviceView } from "../../types";
+import AppLinksSection from "./AppLinksSection";
 
 /** A code this computer shows because another one asked to link. */
 export interface LinkCode {
@@ -308,34 +309,7 @@ export default function DevicesTab({ incomingCode, visible }: { incomingCode: Li
         </div>
       )}
 
-      {/* App links */}
-      {devices.app_links.length > 0 && (
-        <div className="py-4">
-          <p className="text-sm font-medium">App links</p>
-          <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
-            From sign-ins that end by opening an app. The link goes back to the computer the sign-in came from. Ends
-            after it's used or after 10 minutes.
-          </p>
-          <ul className="mt-3 space-y-2">
-            {devices.app_links.map((link) => (
-              <li key={link.key} className="flex items-center justify-between gap-2">
-                <span className="min-w-0 break-words text-sm">
-                  {link.capturing
-                    ? `${link.scheme}: links here go to ${link.device}`
-                    : `${link.device} sends ${link.scheme}: links to this computer`}
-                </span>
-                <button
-                  onClick={() => invoke("stop_forward", { key: link.key }).catch(() => {})}
-                  className={secondary}
-                  type="button"
-                >
-                  Stop
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      <AppLinksSection visible={visible} />
 
       {/* Nearby */}
       <div className="py-4">

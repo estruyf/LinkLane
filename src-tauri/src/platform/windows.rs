@@ -79,7 +79,7 @@ pub fn url_from_args<S: AsRef<str>>(args: &[S]) -> Option<String> {
     args.iter().skip(1).find_map(|arg| {
         let arg = arg.as_ref().trim();
         if let Ok(url) = url::Url::parse(arg) {
-            if matches!(url.scheme(), "http" | "https" | "file") {
+            if matches!(url.scheme(), "http" | "https" | "file") || crate::app_links::app_url(arg).is_some() {
                 return Some(arg.to_string());
             }
         }
@@ -324,7 +324,7 @@ fn profile_source_for(
         .map(|dir| Source { family: Family::Chromium, dir })
 }
 
-fn shell_open(target: &str) -> bool {
+fn shell_open(target: &str) {
     use windows::core::{HSTRING, PCWSTR};
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -346,131 +346,137 @@ fn shell_open(target: &str) -> bool {
             "shell_open: ShellExecuteW failed with {}",
             result.0 as isize
         );
-        return false;
     }
-    true
 }
 
-/// Where `capture_scheme` keeps what it replaced, so a LinkLane that was
-/// killed puts it back at the next start.
-const CAPTURED: &str = r"Software\LinkLane\AppLinks";
+/// What the installer registers LinkLane for (`windows/hooks.nsh`).
+const OUR_LINKS: &str = r"Software\Clients\StartMenuInternet\LinkLane\Capabilities\URLAssociations";
 
-/// Whether an app on this computer opens `scheme:` links.
-pub fn opens_scheme(scheme: &str) -> bool {
+/// Registers LinkLane for `scheme:` links. Windows then sends it a classic
+/// app's links at once; for an app from the Microsoft Store it asks the user
+/// to choose. Returns the class of the app that had them.
+pub fn take_scheme(scheme: &str) -> Result<Option<String>, String> {
     use windows::Win32::UI::Shell::ASSOCSTR_PROGID;
-    scheme_assoc(scheme, ASSOCSTR_PROGID).is_some()
+    let before = scheme_assoc(scheme, ASSOCSTR_PROGID).filter(|class| class != PROG_ID && class_exists(class));
+    take_scheme_in(OUR_LINKS, scheme)?;
+    associations_changed();
+    Ok(before)
 }
 
-/// Opens an app link in its app.
-pub fn open_app_link(url: &str) -> Result<(), String> {
-    if shell_open(url) {
-        Ok(())
-    } else {
-        Err("Windows couldn't open its app.".into())
+fn take_scheme_in(links: &str, scheme: &str) -> Result<(), String> {
+    let failed = |e: windows::core::Error| format!("Couldn't change the registry ({e}).");
+    let Ok(ours) = CURRENT_USER.open(links).and_then(|_| CURRENT_USER.create(links)) else {
+        return Err("Windows doesn't know LinkLane as a browser for this user: install it with its installer.".into());
+    };
+    // Windows ignores a prefix that no class is named after, so without an
+    // app for it LinkLane adds one.
+    if CLASSES_ROOT.open(scheme).is_err() {
+        let class = CURRENT_USER.create(format!(r"Software\Classes\{scheme}")).map_err(failed)?;
+        class.set_string("URL Protocol", "").map_err(failed)?;
+        class.set_string(ADDED_BY_US, "").map_err(failed)?;
     }
+    ours.set_string(scheme, PROG_ID).map_err(failed)
 }
 
-/// Makes `scheme:` links open LinkLane, by putting its command in place of
-/// the app's in this user's registry, until `release_scheme`. Nothing needs
-/// to be installed for the scheme here.
-pub fn capture_scheme(scheme: &str) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    capture_with(scheme, &format!("\"{}\" \"%1\"", exe.display()))
+/// Marks a class LinkLane added, to remove it again.
+const ADDED_BY_US: &str = "LinkLaneAdded";
+
+/// Takes back `take_scheme`: Windows uses the app that was there again.
+pub fn give_back_scheme(scheme: &str, _app: Option<&str>) {
+    give_back_scheme_in(OUR_LINKS, scheme);
+    associations_changed();
 }
 
-fn capture_with(scheme: &str, ours: &str) -> Result<(), String> {
-    use windows::Win32::UI::Shell::{ASSOCSTR_COMMAND, ASSOCSTR_PROGID};
-    release_scheme(scheme);
-
-    // The class whose command runs: the app's own (chosen by the user, or
-    // registered as a capability), or one named after the scheme.
-    let current = scheme_assoc(scheme, ASSOCSTR_PROGID);
-    let class = current.clone().unwrap_or_else(|| scheme.to_string());
-    if class.starts_with("AppX") {
-        return Err("Windows doesn't let go of links of an app from the Microsoft Store".into());
+fn give_back_scheme_in(links: &str, scheme: &str) {
+    if let Ok(ours) = CURRENT_USER.open(links).and_then(|_| CURRENT_USER.create(links)) {
+        ours.remove_value(scheme).ok();
     }
-    // A class that isn't for links, such as `exefile`.
-    if CLASSES_ROOT.open(scheme).is_ok_and(|k| k.get_value("URL Protocol").is_err()) {
-        return Err("the name is used for something else in Windows".into());
-    }
-
-    let failed = |e: windows::core::Error| format!("the registry can't be changed ({e})");
-    let class_key = format!(r"Software\Classes\{class}");
-    let command_key = format!(r"{class_key}\shell\open\command");
-    let saved = CURRENT_USER.create(format!(r"{CAPTURED}\{scheme}")).map_err(failed)?;
-    saved.set_string("key", &command_key).map_err(failed)?;
-    saved.set_string("ours", ours).map_err(failed)?;
-    // The first part of the path that isn't there yet goes again afterwards.
-    let new = [class_key.clone(), format!(r"{class_key}\shell"), format!(r"{class_key}\shell\open"), command_key.clone()]
-        .into_iter()
-        .find(|path| CURRENT_USER.open(path).is_err());
-    match &new {
-        Some(path) => saved.set_string("created", path).map_err(failed)?,
-        None => {
-            if let Ok(command) = CURRENT_USER.open(&command_key).and_then(|k| k.get_value("")) {
-                saved.set_value("command", &command).map_err(failed)?;
-            }
+    let class = format!(r"Software\Classes\{scheme}");
+    if let Ok(key) = CURRENT_USER.open(&class) {
+        // An app installed since then has its command in it: it stays.
+        if key.get_string(ADDED_BY_US).is_ok() && key.open("shell").is_err() {
+            CURRENT_USER.remove_tree(&class).ok();
         }
     }
-
-    let written = CURRENT_USER.create(&command_key).and_then(|k| k.set_string("", ours)).and_then(|()| {
-        if current.is_none() && new.as_ref() == Some(&class_key) {
-            CURRENT_USER.create(&class_key)?.set_string("URL Protocol", "")?;
-        }
-        Ok(())
-    });
-    // Asks Windows, which knows the cases this doesn't.
-    if written.is_err() || scheme_assoc(scheme, ASSOCSTR_COMMAND).as_deref() != Some(ours) {
-        release_scheme(scheme);
-        return Err("Windows keeps opening its app".into());
-    }
-    Ok(())
 }
 
-/// Puts back what `capture_scheme` replaced.
-pub fn release_scheme(scheme: &str) {
-    let Ok(list) = CURRENT_USER.create(CAPTURED) else { return };
-    let Ok(saved) = list.open(scheme) else { return };
-    if let (Ok(key), Ok(ours)) = (saved.get_string("key"), saved.get_string("ours")) {
-        let command = CURRENT_USER.open(&key).and_then(|k| k.get_string(""));
-        // Otherwise the app registered itself again meanwhile: it stays.
-        if command.is_ok_and(|c| c == ours) {
-            let restored = if let Ok(path) = saved.get_string("created") {
-                CURRENT_USER.remove_tree(path)
-            } else if let Ok(command) = saved.get_value("command") {
-                CURRENT_USER.create(&key).and_then(|k| k.set_value("", &command))
-            } else {
-                CURRENT_USER.create(&key).and_then(|k| k.remove_value(""))
-            };
-            if let Err(e) = restored {
-                // Kept, to try again at the next start.
-                log::warn!("couldn't give {scheme}: links back: {e}");
-                return;
-            }
-        }
-    }
-    list.remove_tree(scheme).ok();
+/// Whether Windows sends `scheme:` links to LinkLane.
+pub fn scheme_is_ours(scheme: &str) -> bool {
+    use windows::Win32::UI::Shell::ASSOCSTR_PROGID;
+    scheme_assoc(scheme, ASSOCSTR_PROGID).as_deref() == Some(PROG_ID)
 }
 
-pub fn release_all_schemes() {
-    let schemes: Vec<String> = CURRENT_USER.open(CAPTURED).and_then(|k| Ok(k.keys()?.collect())).unwrap_or_default();
-    for scheme in schemes {
-        release_scheme(&scheme);
+/// The class of the app here that opens `scheme:` links: `before` (from
+/// `take_scheme`), or one installed since then.
+pub fn scheme_app(scheme: &str, before: Option<&str>) -> Option<String> {
+    if let Some(class) = before.filter(|class| class_exists(class)) {
+        return Some(class.to_string());
     }
+    CLASSES_ROOT.open(scheme).ok().and_then(|key| command_exe(&key)).map(|_| scheme.to_string())
+}
+
+/// Whether `class` still opens something. A Store app's has no command that
+/// can be read here.
+fn class_exists(class: &str) -> bool {
+    match CLASSES_ROOT.open(class) {
+        Ok(key) => class.starts_with("AppX") || command_exe(&key).is_some(),
+        Err(_) => false,
+    }
+}
+
+pub fn scheme_app_name(class: &str) -> String {
+    use windows::Win32::UI::Shell::{ASSOCF_NONE, ASSOCSTR_FRIENDLYAPPNAME};
+    assoc(ASSOCF_NONE, ASSOCSTR_FRIENDLYAPPNAME, class).unwrap_or_else(|| class.to_string())
+}
+
+/// The app's icon as a 64x64 PNG. None for a Store app.
+pub fn scheme_app_icon(class: &str) -> Option<Vec<u8>> {
+    icon::png_from_file(&command_exe(&CLASSES_ROOT.open(class).ok()?)?, 0, 64)
+}
+
+/// Opens `url` in the app `class`, whatever Windows has for its links now.
+pub fn open_with(class: &str, url: &str) -> Result<(), String> {
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_CLASSNAME, SEE_MASK_FLAG_NO_UI, SHELLEXECUTEINFOW};
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let (url, class) = (HSTRING::from(url), HSTRING::from(class));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_CLASSNAME | SEE_MASK_FLAG_NO_UI,
+        lpFile: PCWSTR(url.as_ptr()),
+        lpClass: PCWSTR(class.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    unsafe { ShellExecuteExW(&mut info) }.map_err(|e| {
+        log::warn!("open_with: {class} failed: {e}");
+        "Windows couldn't open the app.".to_string()
+    })
 }
 
 /// What Windows has for `scheme:` links, taking the user's choice into
 /// account.
 fn scheme_assoc(scheme: &str, what: windows::Win32::UI::Shell::ASSOCSTR) -> Option<String> {
+    assoc(windows::Win32::UI::Shell::ASSOCF_IS_PROTOCOL, what, scheme)
+}
+
+fn assoc(flags: windows::Win32::UI::Shell::ASSOCF, what: windows::Win32::UI::Shell::ASSOCSTR, name: &str) -> Option<String> {
     use windows::core::{HSTRING, PWSTR};
-    use windows::Win32::UI::Shell::{AssocQueryStringW, ASSOCF_IS_PROTOCOL};
+    use windows::Win32::UI::Shell::AssocQueryStringW;
     let mut buf = vec![0u16; 2048];
     let mut len = buf.len() as u32;
     let found = unsafe {
-        AssocQueryStringW(ASSOCF_IS_PROTOCOL, what, &HSTRING::from(scheme), &HSTRING::from("open"), Some(PWSTR(buf.as_mut_ptr())), &mut len)
+        AssocQueryStringW(flags, what, &HSTRING::from(name), &HSTRING::from("open"), Some(PWSTR(buf.as_mut_ptr())), &mut len)
     };
     // `len` counts the closing zero.
     (found.is_ok() && len > 1).then(|| String::from_utf16_lossy(&buf[..len as usize - 1]))
+}
+
+/// Tells Windows to read the registered links again.
+fn associations_changed() {
+    use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_FLUSH};
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_FLUSH, None, None) };
 }
 
 /// Whether http and https both open LinkLane. Windows keeps the person's
@@ -774,73 +780,74 @@ ot\exist.html"
         std::fs::remove_dir_all(&root).ok();
     }
 
-    /// A made-up scheme, cleaned up after the test.
+    /// A made-up scheme and list of LinkLane's links, removed after the test.
     struct TestScheme(String);
 
     impl TestScheme {
         fn new() -> TestScheme {
-            TestScheme(format!("linklane-test-{:08x}", rand::random::<u32>()))
+            let scheme = TestScheme(format!("linklane-test-{:08x}", rand::random::<u32>()));
+            CURRENT_USER.create(scheme.links()).unwrap();
+            scheme
+        }
+        fn links(&self) -> String {
+            format!(r"Software\{}", self.0)
         }
         fn key(&self) -> String {
             format!(r"Software\Classes\{}", self.0)
         }
-        fn command(&self) -> Option<String> {
-            CURRENT_USER.open(format!(r"{}\shell\open\command", self.key())).ok()?.get_string("").ok()
-        }
+        /// As an app's installer does.
         fn install(&self, command: &str) {
             CURRENT_USER.create(self.key()).unwrap().set_string("URL Protocol", "").unwrap();
             CURRENT_USER.create(format!(r"{}\shell\open\command", self.key())).unwrap().set_string("", command).unwrap();
+        }
+        fn taken(&self) -> bool {
+            CURRENT_USER.open(self.links()).unwrap().get_string(&self.0).is_ok_and(|v| v == PROG_ID)
         }
     }
 
     impl Drop for TestScheme {
         fn drop(&mut self) {
-            release_scheme(&self.0);
+            CURRENT_USER.remove_tree(self.links()).ok();
             CURRENT_USER.remove_tree(self.key()).ok();
         }
     }
 
     #[test]
-    fn takes_links_of_an_app_that_isnt_installed() {
+    fn takes_a_prefix_no_app_has_and_leaves_nothing() {
         let scheme = TestScheme::new();
-        assert!(!opens_scheme(&scheme.0));
-        capture_scheme(&scheme.0).unwrap();
-        assert!(opens_scheme(&scheme.0));
-        release_scheme(&scheme.0);
-        assert!(!opens_scheme(&scheme.0) && CURRENT_USER.open(scheme.key()).is_err(), "nothing is left");
+        take_scheme_in(&scheme.links(), &scheme.0).unwrap();
+        assert!(scheme.taken() && CURRENT_USER.open(scheme.key()).is_ok());
+        assert!(scheme_app(&scheme.0, None).is_none());
+        give_back_scheme_in(&scheme.links(), &scheme.0);
+        assert!(!scheme.taken() && CURRENT_USER.open(scheme.key()).is_err());
     }
 
     #[test]
-    fn gives_an_installed_app_its_links_back() {
+    fn an_app_keeps_its_registration() {
         let scheme = TestScheme::new();
-        scheme.install(r#""C:\app.exe" "%1""#);
-        capture_with(&scheme.0, r#""C:\linklane.exe" "%1""#).unwrap();
-        // Taken twice (killed in between): still the app's command goes back.
-        capture_with(&scheme.0, r#""C:\linklane.exe" "%1""#).unwrap();
-        assert_eq!(scheme.command().unwrap(), r#""C:\linklane.exe" "%1""#);
-        release_scheme(&scheme.0);
-        assert_eq!(scheme.command().unwrap(), r#""C:\app.exe" "%1""#);
-        // The app registered itself meanwhile: that stays.
-        capture_with(&scheme.0, r#""C:\linklane.exe" "%1""#).unwrap();
-        scheme.install(r#""C:\new.exe" "%1""#);
-        release_scheme(&scheme.0);
-        assert_eq!(scheme.command().unwrap(), r#""C:\new.exe" "%1""#);
+        // Installed after the prefix was added.
+        take_scheme_in(&scheme.links(), &scheme.0).unwrap();
+        scheme.install(r#""C:\Windows\System32\cmd.exe" "%1""#);
+        assert_eq!(scheme_app(&scheme.0, None).as_ref(), Some(&scheme.0));
+        assert_eq!(scheme_app(&scheme.0, Some("NoSuchClass")).as_ref(), Some(&scheme.0));
+        give_back_scheme_in(&scheme.links(), &scheme.0);
+        assert!(!scheme.taken());
+        assert_eq!(scheme_app(&scheme.0, None).as_ref(), Some(&scheme.0));
     }
 
     #[test]
-    fn doesnt_take_what_isnt_a_link() {
-        assert!(capture_with("exefile", "x").is_err());
-        assert!(CURRENT_USER.open(format!(r"{CAPTURED}\exefile")).is_err());
+    fn needs_the_installer() {
+        assert!(take_scheme_in(r"Software\linklane-test-not-there", "linklane-test-x").is_err());
+        assert!(CURRENT_USER.open(r"Software\linklane-test-not-there").is_err());
     }
 
-    /// The whole way through Windows: a link opened by another program
-    /// starts the command, with the link as its argument.
+    /// The whole way through Windows: the app gets the link as its argument.
     #[test]
-    fn windows_opens_a_taken_link_with_our_command() {
+    fn opens_a_link_in_an_app_by_its_class() {
         let scheme = TestScheme::new();
         let out = std::env::temp_dir().join(format!("{}.txt", scheme.0));
-        capture_with(&scheme.0, &format!("cmd.exe /d /c echo %1 > \"{}\"", out.display())).unwrap();
-        open_app_link(&format!("{}://callback/cb?code=1", scheme.0)).unwrap();
+        scheme.install(&format!("cmd.exe /d /c echo %1 > \"{}\"", out.display()));
+        open_with(&scheme.0, "myapp://callback/cb?code=1").unwrap();
         let mut got = String::new();
         for _ in 0..100 {
             got = std::fs::read_to_string(&out).unwrap_or_default();
@@ -850,6 +857,12 @@ ot\exist.html"
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         std::fs::remove_file(&out).ok();
-        assert_eq!(got.trim(), format!("{}://callback/cb?code=1", scheme.0));
+        assert_eq!(got.trim(), "myapp://callback/cb?code=1");
+    }
+
+    #[test]
+    fn takes_app_links_from_the_command_line() {
+        assert_eq!(url_from_args(&["linklane.exe", "slack://open?a=1"]).as_deref(), Some("slack://open?a=1"));
+        assert_eq!(url_from_args(&["linklane.exe", "ms-settings:about"]), None);
     }
 }

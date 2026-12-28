@@ -38,7 +38,7 @@ How it works:
 - Computers find each other with mDNS (Bonjour) on local-network adapters only, not over VPN tunnels. They listen on port 47821 by default; you can pick another one in the Devices tab (useful for a firewall rule).
 - A computer only takes connections on its local-network addresses, from private network addresses: the same network, or another one routed to it (such as a second VLAN at home). Connections from a VPN tunnel's network, from Tailscale-style 100.64.x.x addresses and from the internet are refused.
 - Linked computers talk over TLS 1.3 with their own certificates and only accept each other's. The code is checked with SPAKE2, so it never goes over the network. After 3 failed tries (a wrong code, or a request given up), Allow linking turns off until you turn it on again. Cancel on a request turns it off too.
-- Only `http` and `https` links are sent, up to 63 KB.
+- Only `http` and `https` links are sent, up to 63 KB, and [app links](#app-links) you listed.
 
 ### Links to localhost
 
@@ -46,7 +46,7 @@ A link to `localhost` sent to a linked computer works there too: that computer f
 
 - **Dev servers:** a link like `http://localhost:5173` opens the dev server running on this computer.
 - **Sign-ins from the command line:** tools like `az login` or `gcloud auth login` open a sign-in page that sends you back to `http://localhost:PORT` at the end. Send that page to another computer, sign in there, and the tool here gets the callback.
-- If the callback isn't in the link (some apps register it in advance), click **callback** next to the computer in the picker and type the port.
+- If the callback isn't in the link (some apps register it in advance), click **:port** next to the computer in the picker and type the port.
 
 How it works:
 
@@ -55,20 +55,22 @@ How it works:
 - If the port is in use on the other computer, the link isn't opened there and you see why.
 - `https://localhost` works too, but the other computer's browser has to trust the dev certificate.
 
-### Sign-ins that open an app
+### App links
 
-Some apps sign in through the browser and are then opened by a link of their own, such as `vscode://…` or `slack://…`. Send such a sign-in to a linked computer, sign in there, and the app link comes back to this computer, where it opens the app.
+Some links open an app instead of a page, such as `slack://…`. Apps often sign in that way: the browser opens a page, and at the end that page opens the app. Do that sign-in on another computer, and the wrong computer's app opens.
 
-- If the app link is in the sign-in link (VS Code), this works by itself.
-- Otherwise click **callback** next to the computer in the picker and type the app's link name (`slack`). LinkLane fills it in when the site's name matches an app on this computer.
+List the start of such links in **Preferences → Devices → App links** (`slack://`), and LinkLane catches them. The picker then asks where to open one: in the app on this computer, or on a linked computer, in the app there.
 
-How it works:
+1. On both computers, add the prefix. If you don't know it, look at what the browser asks to open at the end of the sign-in, or at the link behind the page's "Open the app" button.
+2. Send the sign-in page to the other computer and sign in there.
+3. The browser asks to open LinkLane: allow it, and pick the computer with the app.
 
-- The other computer's LinkLane takes over that app's links for a while: until 30 seconds after one was sent back, or for 10 minutes. Then the app there gets its links back. If LinkLane is killed meanwhile, that happens the next time it starts. **Preferences → Devices** lists the apps on both computers, with **Stop**.
-- The browser there asks to open LinkLane instead of the app: allow it.
-- This computer only opens links of the app you sent the sign-in for, only from that computer, and never links to the web, files or system settings.
-- On Windows, links of an app installed from the Microsoft Store can't be taken over.
-- Both computers need a LinkLane version with this feature. An older one opens the sign-in, but doesn't send the app link back.
+Good to know:
+
+- A linked computer can only open links here with a prefix on this computer's own list. Links to the web, files, mail and system settings can't be listed.
+- **Windows** sends these links to LinkLane at once, except for apps from the Microsoft Store. There it asks which app to use: choose LinkLane, and Always. Or choose it in Settings › Apps › Default apps › LinkLane.
+- If you install a Store app after you added its prefix, remove the prefix and add it again, so LinkLane knows the app.
+- **Remove** gives the links back to the app.
 
 If a computer doesn't show up:
 

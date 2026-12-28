@@ -21,6 +21,7 @@ pub(crate) fn is_launchable_url(url: &str) -> bool {
 
 #[tauri::command]
 pub fn launch_browser(
+    state: State<'_, AppState>,
     app_name: String,
     profile: Option<String>,
     url: String,
@@ -30,6 +31,11 @@ pub fn launch_browser(
     if !is_launchable_url(&url) {
         log::warn!("launch_browser: refusing to open {:?} in {}", url, app_name);
         return Err(format!("Not a URL LinkLane can open: {:?}", url));
+    }
+
+    // An app link has one app here, the only entry the picker shows for it.
+    if let Some(opened) = crate::app_links::open_here(&state, &url) {
+        return opened;
     }
 
     let known = known_apps();
@@ -81,17 +87,22 @@ pub fn set_as_default_browser() {
 pub fn factory_reset(app: tauri::AppHandle, state: State<'_, AppState>) {
     {
         let mut settings = state.settings.lock().unwrap();
+        for prefix in &settings.link_prefixes {
+            crate::platform::give_back_scheme(&prefix.scheme, prefix.app.as_deref());
+        }
         *settings = crate::settings::Settings::default();
         crate::settings::save_settings(&settings);
     }
 
     // Linked devices: name and port (links stay).
-    use tauri::Manager;
+    use tauri::{Emitter, Manager};
     if let Some(devices) = app.try_state::<std::sync::Arc<crate::devices::Service>>() {
         if let Err(e) = devices.reset_preferences() {
             log::warn!("factory reset: {e}");
         }
     }
+
+    app.emit("link-prefixes-changed", ()).ok();
 
     // Fills the app list again (as at startup) and tells the windows: with an
     // empty list, reordering and hotkeys had nothing to save to until a restart.

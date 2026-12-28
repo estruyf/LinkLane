@@ -22,6 +22,16 @@ export interface InstalledApp {
   is_hidden: boolean;
 }
 
+/** An app link prefix LinkLane catches. */
+export interface LinkPrefix {
+  /** `slack` for `slack://…` links. */
+  scheme: string;
+  /** The app on this computer that opens these links, if any. */
+  app_name: string | null;
+  /** The system sends these links to LinkLane. */
+  active: boolean;
+}
+
 /** Another computer running LinkLane. */
 export interface DeviceView {
   id: string;
@@ -48,19 +58,6 @@ export interface DevicesView {
   nearby: DeviceView[];
   /** Ports forwarded for links to localhost, both ways. */
   forwards: ForwardView[];
-  /** Apps whose links go to another device, both ways. */
-  app_links: AppLinkView[];
-}
-
-export interface AppLinkView {
-  /** For `stop_forward`. */
-  key: string;
-  /** `slack` for `slack://…` links. */
-  scheme: string;
-  /** The other device's name. */
-  device: string;
-  /** True: this computer sends the links to `device`. False: `device` sends them here. */
-  capturing: boolean;
 }
 
 export interface ForwardView {

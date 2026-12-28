@@ -31,6 +31,9 @@ pub struct Settings {
     pub apps: Vec<AppEntry>,
     pub picker_height: u32,
     pub is_setup: bool,
+    /// App links LinkLane catches (`app_links.rs`).
+    #[serde(default)]
+    pub link_prefixes: Vec<crate::app_links::LinkPrefix>,
 }
 
 impl Default for Settings {
@@ -39,6 +42,7 @@ impl Default for Settings {
             apps: Vec::new(),
             picker_height: 300,
             is_setup: false,
+            link_prefixes: Vec::new(),
         }
     }
 }
