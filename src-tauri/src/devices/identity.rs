@@ -142,7 +142,7 @@ impl std::error::Error for Unreadable {}
 /// Reads a file; `None` if it isn't there. A read that fails is tried a few
 /// more times (another program, such as a virus scanner, may hold the file
 /// for a moment) and then is an error that names the file.
-fn read_if_there(path: &Path) -> io::Result<Option<Vec<u8>>> {
+pub(crate) fn read_if_there(path: &Path) -> io::Result<Option<Vec<u8>>> {
     let mut tries = 0;
     loop {
         match fs::read(path) {
@@ -153,7 +153,7 @@ fn read_if_there(path: &Path) -> io::Result<Option<Vec<u8>>> {
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
             Err(e) => {
-                log::warn!("devices: can't read {}: {e}", path.display());
+                log::warn!("can't read {}: {e}", path.display());
                 return Err(io::Error::new(e.kind(), Unreadable { path: path.to_path_buf(), error: e }));
             }
         }
@@ -177,7 +177,7 @@ fn move_aside_as(path: &Path, suffix: &str) {
 
 /// Writes `data` to a temporary file next to `path` and renames it over
 /// `path`, so a crash or full disk never leaves half a file.
-fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = std::path::PathBuf::from(tmp);
