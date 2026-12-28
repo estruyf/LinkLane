@@ -40,6 +40,12 @@ How it works:
 - Linked computers talk over TLS 1.3 with their own certificates and only accept each other's. The code is checked with SPAKE2, so it never goes over the network. After 3 failed tries (a wrong code, or a request given up), Allow linking turns off until you turn it on again. Cancel on a request turns it off too.
 - Only `http` and `https` links are sent, up to 63 KB, and [app links](#app-links) you listed.
 
+If a computer doesn't show up:
+
+- **Windows:** let LinkLane through Windows Firewall for the network type you're on (Windows Security › Firewall & network protection › Allow an app through firewall). A Public network works too.
+- **macOS:** allow LinkLane in System Settings › Privacy & Security › Local Network.
+- **VPN:** allow local network access in the VPN app (for NordVPN: "Allow LAN discovery").
+
 ### Links to localhost
 
 A link to `localhost` sent to a linked computer works there too: that computer forwards the port back to this one.
@@ -67,7 +73,7 @@ List the start of such links in **Preferences → Devices → App links** (`slac
 
 Good to know:
 
-- A linked computer can only open links here with a prefix on this computer's own list. Links to the web, files, mail and system settings can't be listed.
+- A linked computer can only open links here with a prefix on this computer's own list. Links to the web, files, mail and the system itself (such as everything that starts with `ms-`) can't be listed.
 - **Windows** sends these links to LinkLane at once, except for apps from the Microsoft Store. There it asks which app to use: choose LinkLane, and Always. Or choose it in Settings › Apps › Default apps › LinkLane.
 - **macOS** sends these links to LinkLane at once, without asking. Keep only one copy of LinkLane on the Mac: macOS can send the links to another copy. Some apps take their links back when they start. LinkLane takes them again when it starts, or remove the prefix and add it again.
 - If you install a Store app after you added its prefix, choose that app for the links in Settings › Apps › Default apps, then remove the prefix and add it again, so LinkLane knows the app.
@@ -82,12 +88,6 @@ Some Mac apps don't open a normal link to sign in, but ask macOS for a sign-in w
 - Closing the picker cancels the sign-in. If you opened the page but won't finish, choose **Cancel Sign-in** in LinkLane's menu bar menu. LinkLane does it after 10 minutes. macOS handles one sign-in at a time, so the next one waits until then.
 - Private sign-ins, and ones that end on a web page instead of an app link, still open in Safari.
 - Only releases, and builds with the provisioning profile, get these, see [Build](#build-with-macos-sign-in-windows). In others they open in Safari. When you replace a build that gets them by one that does not, log out of your Mac and in again: until then macOS can still choose LinkLane, and the sign-in hangs.
-
-If a computer doesn't show up:
-
-- **Windows:** let LinkLane through Windows Firewall for the network type you're on (Windows Security › Firewall & network protection › Allow an app through firewall). A Public network works too.
-- **macOS:** allow LinkLane in System Settings › Privacy & Security › Local Network.
-- **VPN:** allow local network access in the VPN app (for NordVPN: "Allow LAN discovery").
 
 ## Keyboard Shortcuts
 
@@ -172,11 +172,11 @@ Open **Preferences → General** and click the button to set LinkLane as your de
 
 ## Configuration
 
-Settings are stored at `~/Library/Application Support/com.eliostruyf.linklane/settings.json` and include browser order, visibility, hotkey assignments, and picker window height.
+Settings are stored at `~/Library/Application Support/com.eliostruyf.linklane/settings.json` and include browser order, visibility, hotkey assignments, app links, and picker window height.
 
 Linked devices keep their key, certificate and links (`devices.json`, `device-cert.der`, `device-key.der`) in the same folder on macOS, and in `%LOCALAPPDATA%\com.eliostruyf.linklane` on Windows. They belong to that computer: copied to another one, they are set aside and the new computer gets its own identity.
 
-Use **Factory Reset** in preferences to restore all defaults. It also resets this computer's device name and port; linked devices stay linked.
+Use **Factory Reset** in preferences to restore all defaults. It also gives the app links back to their apps and resets this computer's device name and port; linked devices stay linked.
 
 ## Built With
 

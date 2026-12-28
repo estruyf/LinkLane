@@ -72,7 +72,7 @@ fn parse_prefix(text: &str) -> Result<String, String> {
     } else if scheme.is_empty() {
         Err("Type the start of the link, such as slack://".into())
     } else {
-        Err(format!("LinkLane can't catch {scheme}: links, only those of an app."))
+        Err(format!("LinkLane can't catch {scheme}: links. Those of the web, files, mail and the system (such as ms-) stay where they are."))
     }
 }
 
@@ -110,8 +110,7 @@ pub fn open_app_link(state: State<'_, AppState>, url: String) -> Result<(), Stri
     open_here(&state, &app_url(&url).ok_or(NOT_AN_APP_LINK)?)
 }
 
-/// Opens an app link a linked device sent. Only with a prefix on this
-/// computer's own list, so a linked device can't open just any app.
+/// Opens an app link a linked device sent.
 pub fn open_from_device(app: &tauri::AppHandle, raw: &str) -> Result<(), String> {
     // Asked for by an app here that waits for exactly this kind of link.
     #[cfg(target_os = "macos")]
@@ -119,12 +118,18 @@ pub fn open_from_device(app: &tauri::AppHandle, raw: &str) -> Result<(), String>
         return Ok(());
     }
     let state = app.state::<AppState>();
+    let url = allowed_from_device(&state.settings.lock().unwrap(), raw)?;
+    open_here(&state, &url)
+}
+
+/// Only with a prefix on this computer's own list, so a linked device can't
+/// open just any app.
+fn allowed_from_device(settings: &Settings, raw: &str) -> Result<Url, String> {
     let url = app_url(raw).ok_or(NOT_AN_APP_LINK)?;
-    let is_listed = listed(&state.settings.lock().unwrap(), url.scheme()).is_some();
-    if !is_listed {
+    if listed(settings, url.scheme()).is_none() {
         return Err(format!("Add {}: to App links in its LinkLane first (Preferences, Devices).", url.scheme()));
     }
-    open_here(&state, &url)
+    Ok(url)
 }
 
 /// For the picker: the app on this computer that opens the app link `url`.
@@ -261,15 +266,14 @@ mod tests {
     }
 
     #[test]
-    fn finds_the_entry_of_a_link() {
+    fn a_device_can_only_open_listed_prefixes() {
         let settings = Settings {
             link_prefixes: vec![LinkPrefix { scheme: "slack".into(), app: None }],
             ..Settings::default()
         };
-        assert!(listed(&settings, app_url("SLACK://open?a=1").unwrap().scheme()).is_some());
-        assert!(listed(&settings, app_url("figma://open").unwrap().scheme()).is_none());
-        for other in ["https://slack.com", "ms-settings:about", "slack", ""] {
-            assert!(app_url(other).is_none(), "{other}");
+        assert_eq!(allowed_from_device(&settings, "SLACK://open?a=1").unwrap().as_str(), "slack://open?a=1");
+        for other in ["figma://open", "https://slack.com", "ms-settings:about", "slack", ""] {
+            assert!(allowed_from_device(&settings, other).is_err(), "{other}");
         }
     }
 
