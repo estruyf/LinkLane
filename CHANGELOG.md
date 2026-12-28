@@ -13,6 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   next to the code in Preferences › Devices, for pasting it on the other
   computer through a shared clipboard or a remote session.
 
+### Fixed
+
+- **Settings no longer get lost when the file can't be read.** The defaults
+  were saved over it, losing the order, hotkeys and hidden browsers. LinkLane
+  now writes the file in one step (a temporary file renamed over it) and keeps
+  a damaged file as `settings.json.bad`. A file it can't read, after a few
+  tries, stays as it is.
+
 ## [0.4.0] - 2026-12-07
 
 ### Added

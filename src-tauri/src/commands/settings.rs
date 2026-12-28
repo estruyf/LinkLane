@@ -9,8 +9,9 @@ pub fn load_settings(state: State<'_, AppState>) -> crate::settings::Settings {
 }
 
 #[tauri::command]
-pub fn save_app_settings(state: State<'_, AppState>, settings: crate::settings::Settings) {
+pub fn save_app_settings(state: State<'_, AppState>, mut settings: crate::settings::Settings) {
     let mut current = state.settings.lock().unwrap();
+    settings.keep_file = current.keep_file;
     *current = settings;
     crate::settings::save_settings(&current);
 }
