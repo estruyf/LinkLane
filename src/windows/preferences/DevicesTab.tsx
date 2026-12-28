@@ -32,9 +32,9 @@ export default function DevicesTab({ incomingCode, visible }: { incomingCode: Li
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const codePanel = useRef<HTMLDivElement>(null);
-  // "Copied" after Copy, until the next code.
-  const [copied, setCopied] = useState(false);
-  useEffect(() => setCopied(false), [incomingCode]);
+  // Whether Copy worked, until the next code.
+  const [copied, setCopied] = useState<boolean>();
+  useEffect(() => setCopied(undefined), [incomingCode]);
 
   // The code shows at the top, maybe scrolled out of view (Link is lower down).
   useEffect(() => {
@@ -151,16 +151,18 @@ export default function DevicesTab({ incomingCode, visible }: { incomingCode: Li
               {incomingCode.code.slice(0, 3)} {incomingCode.code.slice(3)}
             </p>
             <button
-              onClick={async () => {
+              onClick={() => {
                 // Writes any text, not only links.
-                const ok = await invoke<boolean>("copy_url_to_clipboard", { url: incomingCode.code }).catch(() => false);
-                setCopied(ok);
+                invoke("copy_url_to_clipboard", { url: incomingCode.code }).then(
+                  (ok) => setCopied(ok !== false),
+                  () => setCopied(false),
+                );
               }}
               className={secondary}
               type="button"
               title="For pasting on the other computer, through a shared clipboard or a remote session"
             >
-              {copied ? "Copied" : "Copy"}
+              {copied === undefined ? "Copy" : copied ? "Copied" : "Couldn't copy"}
             </button>
           </div>
           <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
