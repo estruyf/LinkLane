@@ -34,8 +34,8 @@ pub struct Settings {
     pub picker_height: u32,
     pub is_setup: bool,
     /// The file couldn't be read, so these are the defaults: saving them would
-    /// lose the user's own.
-    #[serde(skip)]
+    /// lose the user's own. Only the windows ever get to see it.
+    #[serde(skip_deserializing, skip_serializing_if = "std::ops::Not::not")]
     pub keep_file: bool,
 }
 
@@ -76,6 +76,8 @@ fn load_from(path: &Path) -> (Settings, Option<String>) {
     };
     let data = match read_if_there(path) {
         Ok(Some(data)) => data,
+        // Such as on a drive that isn't there yet when LinkLane starts.
+        Ok(None) if path.is_symlink() => return keep(format!("{} links to a missing file", path.display())),
         Ok(None) => return (Settings::default(), None),
         Err(e) => return keep(e.to_string()),
     };
@@ -189,6 +191,15 @@ mod tests {
         save_to(&path, &with_safari());
         assert!(path.is_symlink());
         assert!(load_from(&real).0.apps[0].is("Safari", None));
+
+        // Gone when LinkLane starts, back before it saves.
+        let away = dir.join("away.json");
+        fs::rename(&real, &away).unwrap();
+        let (settings, problem) = load_from(&path);
+        assert!(problem.is_some());
+        fs::rename(&away, &real).unwrap();
+        save_to(&path, &settings);
+        assert!(path.is_symlink() && load_from(&real).0.apps[0].is("Safari", None));
         fs::remove_dir_all(&dir).ok();
     }
 
