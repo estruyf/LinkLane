@@ -54,7 +54,7 @@ pub enum Msg {
     StopForward { grant: String },
     /// The sender no longer links with you.
     Unlink,
-    /// Answer to `open_link` from a device this one isn't linked with (any
+    /// Answer to `open_link` and `app_link` from a device this one isn't linked with (any
     /// more). Sent over the pinned connection, so the sender can drop it.
     NotLinked,
     Ok,
