@@ -1,4 +1,4 @@
-use tauri::State;
+use tauri::{Manager, State};
 
 use crate::apps::known_apps;
 use crate::state::AppState;
@@ -21,8 +21,7 @@ pub(crate) fn is_launchable_url(url: &str) -> bool {
 
 #[tauri::command]
 pub fn launch_browser(
-    #[cfg(target_os = "macos")] app: tauri::AppHandle,
-    state: State<'_, AppState>,
+    app: tauri::AppHandle,
     app_name: String,
     profile: Option<String>,
     url: String,
@@ -35,7 +34,7 @@ pub fn launch_browser(
     }
 
     // An app link has one app here, the only entry the picker shows for it.
-    if let Some(opened) = crate::app_links::open_here(&state, &url) {
+    if let Some(opened) = crate::app_links::open_here(&app.state::<AppState>(), &url) {
         return opened;
     }
 
@@ -103,7 +102,7 @@ pub fn factory_reset(app: tauri::AppHandle, state: State<'_, AppState>) {
     }
 
     // Linked devices: name and port (links stay).
-    use tauri::{Emitter, Manager};
+    use tauri::Emitter;
     if let Some(devices) = app.try_state::<std::sync::Arc<crate::devices::Service>>() {
         if let Err(e) = devices.reset_preferences() {
             log::warn!("factory reset: {e}");
