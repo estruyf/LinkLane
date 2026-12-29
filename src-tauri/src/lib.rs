@@ -232,8 +232,21 @@ pub(crate) fn show_picker(app: &tauri::AppHandle) {
 /// monitor's work area (without the taskbar or Dock). False when the pointer
 /// or its monitor can't be found.
 fn place_on_cursor_monitor(app: &tauri::AppHandle, window: &tauri::WebviewWindow) -> bool {
+    // Forget the last place first: its monitor may be gone, and resizing the
+    // picker would move it back there, off-screen.
+    let state = app.state::<AppState>();
+    *state.picker_center.lock().unwrap() = None;
     let Ok(cursor) = app.cursor_position() else {
         return false;
+    };
+    // macOS gives the pointer in pixels of the main monitor, but looks
+    // monitors up in points.
+    #[cfg(target_os = "macos")]
+    let cursor = {
+        let Ok(Some(main)) = app.primary_monitor() else {
+            return false;
+        };
+        cursor.to_logical::<f64>(main.scale_factor())
     };
     let Ok(Some(monitor)) = app.monitor_from_point(cursor.x, cursor.y) else {
         return false;
@@ -243,8 +256,9 @@ fn place_on_cursor_monitor(app: &tauri::AppHandle, window: &tauri::WebviewWindow
         area.position.x + (area.size.width / 2) as i32,
         area.position.y + (area.size.height / 2) as i32,
     );
-    *app.state::<AppState>().picker_center.lock().unwrap() = Some(center);
-    center_window_on(window, center, monitor.scale_factor())
+    let scale = monitor.scale_factor();
+    *state.picker_center.lock().unwrap() = Some((center, scale));
+    center_window_on(window, center, scale)
 }
 
 /// Moves the window so its middle is at `center`. `scale` is the scale of
@@ -256,9 +270,12 @@ fn center_window_on(window: &tauri::WebviewWindow, center: (i32, i32), scale: f6
     };
     let size = size.to_logical::<f64>(current_scale).to_physical::<u32>(scale);
     let (x, y) = centered_on(center, (size.width, size.height));
-    window
-        .set_position(tauri::PhysicalPosition::new(x, y))
-        .is_ok()
+    let position = tauri::PhysicalPosition::new(x, y);
+    // macOS would convert pixels with the scale of the monitor the window is
+    // on now, not the one it goes to.
+    #[cfg(target_os = "macos")]
+    let position = position.to_logical::<f64>(scale);
+    window.set_position(position).is_ok()
 }
 
 /// Sets the picker's height (logical pixels) and keeps it centered where
@@ -270,7 +287,7 @@ fn resize_picker(window: tauri::WebviewWindow, state: tauri::State<'_, AppState>
         .set_size(tauri::LogicalSize::new(250.0, height.max(120.0)))
         .ok();
     let center = *state.picker_center.lock().unwrap();
-    if let (Some(center), Ok(scale)) = (center, window.scale_factor()) {
+    if let Some((center, scale)) = center {
         center_window_on(&window, center, scale);
     }
 }
