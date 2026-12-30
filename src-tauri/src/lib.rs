@@ -232,33 +232,48 @@ pub(crate) fn show_picker(app: &tauri::AppHandle) {
 /// monitor's work area (without the taskbar or Dock). False when the pointer
 /// or its monitor can't be found.
 fn place_on_cursor_monitor(app: &tauri::AppHandle, window: &tauri::WebviewWindow) -> bool {
-    // Forget the last place first: its monitor may be gone, and resizing the
-    // picker would move it back there, off-screen.
+    // Forget the last place first: when no monitor is found now, resizing the
+    // picker mustn't move it back there.
     let state = app.state::<AppState>();
     *state.picker_center.lock().unwrap() = None;
     let Ok(cursor) = app.cursor_position() else {
         return false;
     };
-    // macOS gives the pointer in pixels of the main monitor, but looks
-    // monitors up in points.
     #[cfg(target_os = "macos")]
     let cursor = {
         let Ok(Some(main)) = app.primary_monitor() else {
             return false;
         };
-        cursor.to_logical::<f64>(main.scale_factor())
+        lookup_point(cursor, main.scale_factor())
     };
     let Ok(Some(monitor)) = app.monitor_from_point(cursor.x, cursor.y) else {
         return false;
     };
+    let (center, scale) = monitor_center(&monitor);
+    *state.picker_center.lock().unwrap() = Some((center, scale));
+    center_window_on(window, center, scale)
+}
+
+/// The middle of the monitor's work area (physical pixels) and its scale.
+fn monitor_center(monitor: &tauri::Monitor) -> ((i32, i32), f64) {
     let area = monitor.work_area();
     let center = (
         area.position.x + (area.size.width / 2) as i32,
         area.position.y + (area.size.height / 2) as i32,
     );
-    let scale = monitor.scale_factor();
-    *state.picker_center.lock().unwrap() = Some((center, scale));
-    center_window_on(window, center, scale)
+    (center, monitor.scale_factor())
+}
+
+/// Where to look for the monitor under the pointer on macOS: tao gives the
+/// pointer in pixels of the main monitor, but looks monitors up in points.
+/// Check this when updating tao: tauri-apps/tao#1057 would change the lookup
+/// to pixels.
+#[cfg(any(target_os = "macos", test))]
+fn lookup_point(
+    cursor: tauri::PhysicalPosition<f64>,
+    main_scale: f64,
+) -> tauri::LogicalPosition<f64> {
+    cursor.to_logical(main_scale)
 }
 
 /// Moves the window so its middle is at `center`. `scale` is the scale of
@@ -268,8 +283,7 @@ fn center_window_on(window: &tauri::WebviewWindow, center: (i32, i32), scale: f6
     let (Ok(size), Ok(current_scale)) = (window.outer_size(), window.scale_factor()) else {
         return false;
     };
-    let size = size.to_logical::<f64>(current_scale).to_physical::<u32>(scale);
-    let (x, y) = centered_on(center, (size.width, size.height));
+    let (x, y) = centered_on(center, size_at(size, current_scale, scale));
     let position = tauri::PhysicalPosition::new(x, y);
     // macOS would convert pixels with the scale of the monitor the window is
     // on now, not the one it goes to.
@@ -279,17 +293,34 @@ fn center_window_on(window: &tauri::WebviewWindow, center: (i32, i32), scale: f6
 }
 
 /// Sets the picker's height (logical pixels) and keeps it centered where
-/// LinkLane placed it. Both the size and the place are absolute, so calls
-/// that arrive out of order still end in the right spot.
+/// LinkLane placed it, or places it again when that monitor changed. Both the
+/// size and the place are absolute, so calls that arrive out of order still
+/// end in the right spot.
 #[tauri::command]
 fn resize_picker(window: tauri::WebviewWindow, state: tauri::State<'_, AppState>, height: f64) {
     window
         .set_size(tauri::LogicalSize::new(250.0, height.max(120.0)))
         .ok();
-    let center = *state.picker_center.lock().unwrap();
-    if let Some((center, scale)) = center {
+    let placed = *state.picker_center.lock().unwrap();
+    let Some((center, scale)) = placed else {
+        return;
+    };
+    // The monitor can be unplugged or get another scale while the picker is
+    // open. Place the picker again then, or it ends up off-screen or off-center.
+    let unchanged = window
+        .available_monitors()
+        .is_ok_and(|all| all.iter().any(|m| monitor_center(m) == (center, scale)));
+    if unchanged {
         center_window_on(&window, center, scale);
+    } else if !place_on_cursor_monitor(window.app_handle(), &window) {
+        window.center().ok();
     }
+}
+
+/// The size of a window in pixels once it's on a monitor with scale `to`,
+/// when it's `size` on one with scale `from`.
+fn size_at(size: tauri::PhysicalSize<u32>, from: f64, to: f64) -> (u32, u32) {
+    size.to_logical::<f64>(from).to_physical::<u32>(to).into()
 }
 
 /// Top-left corner that puts the middle of a window of `size` at `center`.
@@ -321,7 +352,7 @@ fn rescan_apps_initial(state: &AppState) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::centered_on;
+    use super::{centered_on, lookup_point, size_at};
 
     #[test]
     fn puts_the_middle_of_the_window_on_the_center() {
@@ -331,5 +362,19 @@ mod tests {
     #[test]
     fn works_left_of_and_above_the_main_monitor() {
         assert_eq!(centered_on((-1280, 500), (500, 600)), (-1530, 200));
+    }
+
+    #[test]
+    fn finds_the_monitor_in_points() {
+        // Bottom right of a 1800x1169 Retina screen: in pixels it's outside it.
+        let point = lookup_point((3400.0, 2200.0).into(), 2.0);
+        assert_eq!((point.x, point.y), (1700.0, 1100.0));
+    }
+
+    #[test]
+    fn centers_with_the_size_on_the_monitor_it_goes_to() {
+        let size = size_at((250, 268).into(), 1.0, 2.0);
+        assert_eq!(centered_on((1800, 1130), size), (1550, 862));
+        assert_eq!(size_at((500, 536).into(), 2.0, 1.0), (250, 268));
     }
 }
