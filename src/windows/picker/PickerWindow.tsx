@@ -210,7 +210,19 @@ export default function PickerWindow() {
 
     const observer = new ResizeObserver(() => resize(content.offsetHeight));
     observer.observe(content);
-    return () => observer.disconnect();
+
+    // The system can change the window too: macOS shrinks it when its monitor
+    // is unplugged, which cuts off the URL bar.
+    const refit = () => {
+      if (window.innerHeight === lastHeight) return;
+      lastHeight = 0;
+      resize(content.offsetHeight);
+    };
+    window.addEventListener("resize", refit);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", refit);
+    };
   }, [loading, isResized, noUrlMessage]);
 
   // The list is rebuilt for every link while it is hidden, so focus and

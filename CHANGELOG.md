@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The picker no longer vanishes right after it opens on a Mac.** After a
   monitor was unplugged, it could move to where that monitor was. It now also
   opens on the monitor under the pointer on Retina Macs, in the middle.
+- **The picker is no longer cut off after a monitor is unplugged.** macOS could
+  make it smaller, which hid the link and Copy URL.
 
 ## [0.5.0] - 2026-12-28
 
