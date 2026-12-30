@@ -7,9 +7,9 @@ pub struct AppState {
     pub settings: Mutex<Settings>,
     pub current_url: Mutex<String>,
     pub icons: Mutex<HashMap<String, String>>,
-    /// Where the picker was last centered (physical pixels), so resizing it
-    /// keeps it there.
-    pub picker_center: Mutex<Option<(i32, i32)>>,
+    /// Where the picker was last centered (physical pixels) and the scale of
+    /// that monitor, so resizing it keeps it there.
+    pub picker_center: Mutex<Option<((i32, i32), f64)>>,
 }
 
 impl AppState {
